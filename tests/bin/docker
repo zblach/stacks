@@ -1,9 +1,20 @@
 #!/usr/bin/env bash
-# Test stub for docker: compose version/config succeed (or fail with DOCKER_STUB_CONFIG_FAIL);
+# Test stub for docker: compose version/config succeed, compose ps prints canned JSON (or fail with DOCKER_STUB_CONFIG_FAIL / DOCKER_STUB_PS_FAIL);
 # anything else is echoed so tests can assert whether it ran.
 if [ "${1:-}" = compose ]; then
   case " $* " in
     *" version "*) exit 0 ;;
+    *" ps "*)
+      if [ -n "${DOCKER_STUB_PS_FAIL:-}" ]; then echo "$DOCKER_STUB_PS_FAIL" >&2; exit 1; fi
+      # canned `compose ps --format json` (one object per line) keyed by the stack directory
+      case ${PWD##*/} in
+        webapp)
+          echo '{"Service":"app","Image":"ghcr.io/example/webapp:3.11.0","Status":"Up 10 hours (healthy)","Publishers":[{"URL":"0.0.0.0","TargetPort":3000,"PublishedPort":3000,"Protocol":"tcp"},{"URL":"::","TargetPort":3000,"PublishedPort":3000,"Protocol":"tcp"}]}'
+          echo '{"Service":"postgres","Image":"postgres:18","Status":"Up 13 hours (healthy)","Publishers":[{"URL":"","TargetPort":5432,"PublishedPort":0,"Protocol":"tcp"}]}' ;;
+        homepage)
+          echo '{"Service":"app","Image":"sha256:2a7a6ba54f9dd78e471c62323a12f976f96304da19f91b29626bcff3f0943757","Status":"Up 11 hours","Publishers":null}' ;;
+      esac
+      exit 0 ;;
     *" config "*) if [ -n "${DOCKER_STUB_CONFIG_FAIL:-}" ]; then echo "$DOCKER_STUB_CONFIG_FAIL" >&2; exit 1; fi; exit 0 ;;
   esac
 fi

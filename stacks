@@ -2,7 +2,9 @@
 #: Usage: stacks [action] [options] [stack[/service]...|all]
 #:
 #: Actions:
-#:   status | down | pull        docker compose ps -a / down / pull in each stack
+#:   status                      one table of every container: stack, service, image,
+#:                               status, ports (no containers shows as such)
+#:   down | pull                 docker compose down / pull in each stack
 #:   up | update                 bring stacks up (update: bump image tags from WUD
 #:                               first); gated on lint errors
 #:   prune                       docker image prune
@@ -84,6 +86,29 @@ list_stacks() {
       [ -f "$f" ] && { basename "$d"; break; }
     done
   done
+}
+
+# ---- tables -----------------------------------------------------------------
+
+# print_table HEADER...: TSV rows on stdin. One table for all rows, so columns line
+# up across stacks. On a terminal it is a gum table; piped (or NO_COLOR) it is plain
+# aligned columns, which stays greppable.
+print_table() {
+  local IFS='|'
+  local hdr="$*"   # joined with | (IFS is already set by the line above)
+  if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+    { printf '%s\n' "${hdr//|/$'\t'}"; cat; } | gum table --print --separator $'\t'
+    return
+  fi
+  awk -F'\t' -v hdr="$hdr" '
+    function pad(s, w) { return sprintf("%-" w "s", s) }
+    function row(r,   i) {
+      for (i = 1; i <= n; i++) printf "%s", (i < n ? pad(c[r, i], w[i]) "  " : c[r, i])
+      printf "\n"
+    }
+    BEGIN { n = split(hdr, h, "|"); for (i = 1; i <= n; i++) { c[0, i] = h[i]; w[i] = length(h[i]) } }
+    { for (i = 1; i <= n; i++) { c[NR, i] = $i; if (length($i) > w[i]) w[i] = length($i) } }
+    END { for (r = 0; r <= NR; r++) row(r) }'
 }
 
 # ---- lint -------------------------------------------------------------------
@@ -278,7 +303,29 @@ complete_words() {
 
 # ---- actions ----------------------------------------------------------------
 
-do_status() { docker compose ps -a; }
+# One TSV row per container: stack, service, image, status, ports. The loop at the
+# bottom collects these from every stack and prints a single table.
+# Reads `compose ps --format json` (one object per line, or an array on older
+# Compose). Ports come from the structured Publishers list, so the IPv4 and IPv6
+# bindings of one port collapse into one entry; bare image ids are shortened.
+do_status() {
+  local stack=${PWD##*/} out err
+  err=$(mktemp)
+  out=$(docker compose ps -a --format json 2>"$err") || {
+    echo "$stack: $(head -n 1 "$err")" >&2; rm -f "$err"; return 1; }
+  rm -f "$err"
+  if [ -z "$out" ]; then printf '%s\t-\t-\tno containers\t-\n' "$stack"; return; fi
+  # shellcheck disable=SC2016  # the ${1} is yq's, not the shell's
+  S=$stack yq -p=json -oy -N '
+    ((select(kind == "seq") | .[]), (select(kind == "map")))
+    | ((.Publishers // []) | map(
+        (select(.PublishedPort > 0) | (.PublishedPort | tostring) + "->" + (.TargetPort | tostring) + "/" + .Protocol),
+        (select(.PublishedPort == 0) | (.TargetPort | tostring) + "/" + .Protocol)
+      ) | unique | join(", ")) as $ports
+    | strenv(S) + "\t" + .Service + "\t"
+      + (.Image | sub("^(sha256:[0-9a-f]{12})[0-9a-f]+$"; "${1}")) + "\t"
+      + .Status + "\t" + (if $ports == "" then "-" else $ports end)' <<<"$out"
+}
 do_up()     { lint_gate || return 1; docker compose up -d; }
 do_down()   { docker compose down; }
 do_pull()   { docker compose pull; }
@@ -348,7 +395,8 @@ if [ "$cmd" = update ]; then
     done | sort -u
   )
   [ ${#choices[@]} -gt 0 ] || { echo "nothing to update"; exit 0; }
-  yq -p=json -oy '.[] | select(.updateAvailable) | .name + ": " + .updateKind.localValue + " -> " + .updateKind.remoteValue' <<<"$json"
+  yq -p=json -oy '.[] | select(.updateAvailable) | .name + "\t" + .updateKind.localValue + "\t" + .updateKind.remoteValue' <<<"$json" |
+    print_table CONTAINER CURRENT LATEST
 fi
 
 if [ "${1:-}" = all ] || { [ $# -eq 0 ] && { [ "$cmd" = status ] || [ "$cmd" = lint ]; }; }; then
@@ -365,13 +413,34 @@ fi
 echo "+ stacks $cmd ${targets[*]}" >&2
 
 rc=0
+rows=
+results=()
 for s in "${targets[@]}"; do
   svc=
   case $s in */*) svc=${s#*/}; s=${s%%/*};; esac
   if [ -n "$svc" ] && [ "$cmd" != lint ]; then
-    echo "$s/$svc: service targets only work with lint" >&2; rc=1; continue
+    echo "$s/$svc: service targets only work with lint" >&2; rc=1; results+=("$s: failed"); continue
+  fi
+  if [ "$cmd" = status ]; then
+    if out=$(cd "$root/$s" && do_status); then results+=("$s: ok"); else rc=1; results+=("$s: failed"); fi
+    [ -z "$out" ] || rows+=$out$'\n'
+    continue
   fi
   gum style --bold --foreground 212 "== $s"
-  (cd "$root/$s" && export LINT_SERVICE="$svc" && "do_$cmd") || rc=1
+  if (cd "$root/$s" && export LINT_SERVICE="$svc" && "do_$cmd"); then results+=("$s: ok"); else rc=1; results+=("$s: failed"); fi
 done
+[ -z "$rows" ] || print_table STACK SERVICE IMAGE STATUS PORTS <<<"${rows%$'\n'}"
+
+# With several targets, close with a per-stack result block so a failure is not lost in the scrollback.
+if [ ${#results[@]} -gt 1 ]; then
+  g='' r='' z=''
+  if [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; then g=$'\033[32m' r=$'\033[31m' z=$'\033[0m'; fi
+  echo "summary:" >&2
+  for line in "${results[@]}"; do
+    case $line in
+      *": ok") printf '  %s%s%s\n' "$g" "$line" "$z" >&2 ;;
+      *) printf '  %s%s%s\n' "$r" "$line" "$z" >&2 ;;
+    esac
+  done
+fi
 exit $rc

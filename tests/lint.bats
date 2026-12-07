@@ -264,6 +264,48 @@ nofinding() { ! finding "$@"; }
   [[ "$output" != *"insecure/proxymap: docker-socket-proxy is on non-internal"* ]]
 }
 
+@test "status: one aligned table across stacks, ports deduped, image ids shortened, empty stacks shown" {
+  run "$STACKS" status webapp homepage invalid
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^STACK ' <<<"$output")" -eq 1 ]
+  grep -Eq '^STACK +SERVICE +IMAGE +STATUS +PORTS$' <<<"$output"
+  # IPv4 and IPv6 publishers of one port collapse to one entry; an exposed-only port is kept
+  grep -Eq '^webapp +app +ghcr.io/example/webapp:3.11.0 +Up 10 hours \(healthy\) +3000->3000/tcp$' <<<"$output"
+  grep -Eq '^webapp +postgres +postgres:18 +Up 13 hours \(healthy\) +5432/tcp$' <<<"$output"
+  # a bare image id is cut to sha256:<12 hex>
+  grep -Eq '^homepage +app +sha256:2a7a6ba54f9d +Up 11 hours +-$' <<<"$output"
+  [[ "$output" != *"2a7a6ba54f9dd78e"* ]]
+  grep -Eq '^invalid +- +- +no containers +-$' <<<"$output"
+  # the STATUS column starts at the same offset on every line, across stacks
+  starts=$(grep -E ' (Up|no|STATUS)' <<<"$output" | awk '{ match($0, /(Up [0-9]|no containers|STATUS)/); print RSTART }' | sort -u | wc -l)
+  [ "$starts" -eq 1 ]
+}
+
+@test "status: a failing docker compose ps is reported per stack and exits 1" {
+  DOCKER_STUB_PS_FAIL='no configuration file provided' run "$STACKS" status webapp
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"webapp: no configuration file provided"* ]]
+}
+
+@test "summary: a multi-stack run ends with a 'summary:' block of 'stack: ok|failed' lines; a single stack has none" {
+  run "$STACKS" up --no-lint webapp homepage
+  [ "$status" -eq 0 ]
+  [ "$(tail -n 3 <<<"$output")" = $'summary:\n  webapp: ok\n  homepage: ok' ]
+  run "$STACKS" up broken webapp homepage
+  [ "$status" -eq 1 ]
+  [ "$(tail -n 4 <<<"$output")" = $'summary:\n  broken: failed\n  webapp: ok\n  homepage: ok' ]
+  run "$STACKS" lint broken invalid webapp
+  [ "$status" -eq 1 ]
+  [ "$(tail -n 4 <<<"$output")" = $'summary:\n  broken: failed\n  invalid: failed\n  webapp: ok' ]
+  # status: the table comes first, then the block
+  run "$STACKS" status webapp homepage
+  [ "$(tail -n 3 <<<"$output")" = $'summary:\n  webapp: ok\n  homepage: ok' ]
+  DOCKER_STUB_PS_FAIL='boom' run "$STACKS" status webapp homepage
+  [ "$(tail -n 3 <<<"$output")" = $'summary:\n  webapp: failed\n  homepage: failed' ]
+  run "$STACKS" up webapp
+  [[ "$output" != *"summary:"* ]]
+}
+
 @test "list: prints the stacks under the root, one per line, and exits 0" {
   run "$STACKS" list
   [ "$status" -eq 0 ]
