@@ -1,0 +1,2 @@
+# Lint view only, never for fmt: compose "$$" -> "$".
+with(.services[] | select(has("labels")) | .labels[]; . = sub("\$\$"; "$"))

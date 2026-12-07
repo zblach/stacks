@@ -1,0 +1,2 @@
+# Canonical label order: alphabetical, which groups homepage.*, traefik.*, wud.*.
+with(.services[] | select(has("labels")) | .labels; . = sort_keys(.))

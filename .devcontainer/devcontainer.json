@@ -1,0 +1,11 @@
+{
+  "name": "stacks dev",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {}
+  },
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "customizations": {
+    "vscode": { "extensions": ["timonwong.shellcheck", "jetmartin.bats"] }
+  }
+}

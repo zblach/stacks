@@ -1,0 +1,66 @@
+name: webapp
+
+services:
+  app:
+    container_name: webapp-app
+    image: ghcr.io/example/webapp:3.11.0
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ${HOME}/data/incoming:/incoming
+      - ./data/app:/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [default, traefik_proxy]
+    labels:
+      - wud.watch=true
+      - wud.tag.include=^3\.\d+\.\d+$$
+      - traefik.enable=true
+      - traefik.docker.network=traefik_proxy
+      - traefik.http.routers.app-example.rule=Host(`app.example.com`)
+      - traefik.http.routers.app-example.entrypoints=web
+      - traefik.http.services.app-example.loadbalancer.server.port=3000
+      - homepage.group=Apps
+      - homepage.name=WebApp
+      - homepage.icon=mdi-web
+      - homepage.description=Web app
+      - homepage.href=https://app.example.com
+      - homepage.siteMonitor=https://app.example.com
+      - homepage.server=my-docker
+      - homepage.container=webapp-app
+
+  postgres:
+    container_name: webapp-db
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 10s
+      start_period: 20s
+    labels:
+      - wud.watch=true
+      - wud.watch.digest=true
+      - homepage.group=Infra
+      - homepage.name=WebApp DB
+      - homepage.icon=mdi-database
+      - homepage.description=Postgres
+      - homepage.server=my-docker
+      - homepage.container=webapp-db
+
+networks:
+  traefik_proxy:
+    external: true

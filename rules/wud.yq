@@ -1,0 +1,31 @@
+# wud rules. Input: normalized + unescaped compose. Output: LEVEL rule service: message
+# yq 4.54 style: "select(cond) | <constant>" leaks when select is empty, so every rule
+# is a {c, m} pair and only pairs with c == true are emitted.
+# wud.watch.digest=true tracks the image release id (for images that publish no usable versions), so a missing tag.include is only INFO then: pinning a version is still better.
+.services | to_entries | .[]
+| select(.value.image)
+| .key as $k
+| (.value.labels // {}) as $l
+| ($l | ."wud.watch") as $watch
+| ($l | ."wud.tag.include") as $inc
+| ($l | ."wud.watch.digest") as $dig
+| (.value.image | sub("@.*$"; "") | capture(":(?<t>[^:/]+)$").t // "latest") as $tag
+| ($tag | test("^v?[0-9]+\.[0-9]+")) as $semver
+| ($inc // "") as $re
+| [
+    {"c": ($watch != "true"),
+     "m": "ERROR wud/watch " + $k + ": wud.watch=true is missing"},
+    {"c": ($tag == "latest"),
+     "m": "WARN wud/tag-latest " + $k + ": image has no tag or uses :latest"},
+    {"c": ($semver and ($inc == null) and ($dig != "true")),
+     "m": "WARN wud/tag-include-missing " + $k + ": pinned tag " + $tag + " but no wud.tag.include, majors will show up"},
+    {"c": ($semver and ($inc == null) and ($dig == "true")),
+     "m": "INFO wud/tag-include-missing " + $k + ": pinned tag " + $tag + " has no wud.tag.include; digest watch covers it, but pinning a version is still better"},
+    {"c": (($semver | not) and ($tag != "latest") and ($dig != "true")),
+     "m": "ERROR wud/digest-missing " + $k + ": floating tag " + $tag + " needs wud.watch.digest=true"},
+    {"c": (($inc != null) and (($tag | test($re)) | not)),
+     "m": "ERROR wud/tag-include " + $k + ": /" + $re + "/ misses own tag " + $tag},
+    {"c": (($inc != null) and (($re | test("^\^.*\$$")) | not)),
+     "m": "WARN wud/tag-include-unanchored " + $k + ": /" + $re + "/ should be anchored ^...$"}
+  ]
+| .[] | select(.c == true) | .m

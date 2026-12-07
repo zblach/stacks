@@ -1,0 +1,95 @@
+name: insecure
+
+services:
+  priv:
+    image: example/priv:latest
+    privileged: true
+    network_mode: host
+  untagged:
+    image: example/untagged
+  floating:
+    image: example/floating:18
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  direct:
+    image: example/direct:1.0.0
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ${HOME}/.docker/run/docker.sock:/var/run/docker.sock:ro
+      - ${HOME}:/home
+  directlong:
+    image: example/directlong:1.0.0
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+  proxy:
+    image: example/docker-socket-proxy:1.0
+    environment:
+      - CONTAINERS=1
+      - POST=1
+      - EXEC=1
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [default]
+  proxymap:
+    image: example/docker-socket-proxy:1.0
+    environment:
+      CONTAINERS: 1
+      VOLUMES: 1
+      POST: 0
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [sock]
+  unguarded:
+    image: example/unguarded:1.0.0
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      - TOKEN=${TOKEN}
+      - OK=${OK:?set OK}
+      - DEF=${DEF:-x}
+      - HOME_DIR=${HOME}
+      - ESC=$${NOT_COMPOSE}
+  unguardedmap:
+    image: example/unguardedmap:1.0.0
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PASS: ${PASS}
+      GOOD: ${GOOD:?set GOOD}
+  literals:
+    image: example/literals:1.0.0
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      - DB_PASSWORD=hunter2
+      - API_KEY=abc123
+      - SSH_PUBLIC_KEY=ssh-ed25519 AAAAC3
+      - APP_SECRET=${APP_SECRET:?set APP_SECRET}
+      - ADMIN_PASSWORD_FILE=/run/secrets/admin
+      - NODE_ENV=production
+      - SECRET
+  literalmap:
+    image: example/literalmap:1.0.0
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      ADMIN_TOKEN: abc
+      EMPTY_PASSWORD:
+      NODE_ENV: production
+  hardened:
+    image: example/docker-socket-proxy:1.0
+    environment:
+      - CONTAINERS=1
+      - POST=0
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [sock]
+
+networks:
+  sock:
+    internal: true

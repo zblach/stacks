@@ -1,0 +1,6 @@
+title: example
+layout:
+  Apps:
+    style: row
+  Infra:
+    style: row

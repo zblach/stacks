@@ -1,0 +1,37 @@
+# homepage rules. Needs env: HP_AVAILABLE (1|0), HP_SERVERS and HP_GROUPS (comma separated).
+. as $doc
+| (strenv(HP_AVAILABLE) == "1") as $avail
+| (strenv(HP_SERVERS) | split(",")) as $servers
+| (strenv(HP_GROUPS) | split(",")) as $groups
+| $doc.services | to_entries | .[]
+| .key as $k
+| (.value.labels // {}) as $l
+| (.value.container_name) as $cn
+| ([ $l | keys | .[] | select(test("^homepage[.]")) ] | length) as $nhp
+| ($l | ."homepage.group") as $grp
+| ($l | ."homepage.name") as $name
+| ($l | ."homepage.server") as $srv
+| ($l | ."homepage.container") as $ctr
+| (((($l | ."homepage.href") // "") | sub("^[a-z]+://"; "") | sub("[/:?#].*$"; ""))) as $hrefhost
+| (([ $l | to_entries | .[] | select(.key | test("^traefik[.]http[.]routers[.][^.]+[.]rule$")) | .value | select(test("Host[(][`][^`]+[`][)]")) | capture("Host[(][`](?<h>[^`]+)[`][)]").h ] | .[0]) // "") as $rulehost
+| [
+    {"c": (($nhp > 0) and (($grp == null) or ($name == null))),
+     "m": "ERROR homepage/required " + $k + ": homepage.group and homepage.name are required"},
+    {"c": (($nhp > 0) and ($ctr != null) and ($srv == null)),
+     "m": "ERROR homepage/server-missing " + $k + ": homepage.container needs homepage.server"},
+    {"c": (($nhp > 0) and ($srv != null) and ($ctr == null)),
+     "m": "WARN homepage/no-container " + $k + ": homepage.server without homepage.container shows no status"},
+    {"c": (($ctr != null) and ($cn != $ctr)),
+     "m": "ERROR homepage/container " + $k + ": homepage.container=" + $ctr + " must equal container_name (" + ($cn // "unset") + ")"},
+    {"c": ($avail and ($srv != null) and (([ $servers[] | select(. == $srv) ] | length) == 0)),
+     "m": "ERROR homepage/server-unknown " + $k + ": homepage.server=" + $srv + " is not in homepage docker.yaml"},
+    {"c": ($avail and (($groups | length) > 0) and ($grp != null) and (([ $groups[] | select(. == $grp) ] | length) == 0)),
+     "m": "WARN homepage/group-unknown " + $k + ": homepage.group=" + $grp + " is not in settings.yaml layout"},
+    {"c": (($avail | not) and ($nhp > 0)),
+     "m": "INFO homepage/config-unavailable " + $k + ": homepage docker.yaml/settings.yaml not found, server and group checks skipped"},
+    {"c": (($nhp > 0) and ($hrefhost != "") and ($rulehost != "") and (($rulehost | test("[$]")) | not) and ($hrefhost != $rulehost)),
+     "m": "WARN homepage/href-host " + $k + ": homepage.href host " + $hrefhost + " differs from Traefik Host() " + $rulehost},
+    {"c": ($nhp == 0),
+     "m": "INFO homepage/no-entry " + $k + ": no homepage labels"}
+  ]
+| .[] | select(.c == true) | .m

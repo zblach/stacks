@@ -1,0 +1,45 @@
+# traefik rules. Input: normalized + unescaped compose. Output: LEVEL rule service: message
+# Each rule is a list of {c, m} pairs: condition and message (see README, "Develop"). Avoid "\(" in strings: yq treats it as interpolation.
+. as $doc
+| ([ $doc.services[] | (.labels // {}) | ."traefik.docker.network" | select(. != null) ] | unique) as $tn
+| $doc.services | to_entries | .[]
+| .key as $k
+| (.value.labels // {}) as $l
+| (($l | ."traefik.enable") == "true") as $en
+| ($l | ."traefik.docker.network") as $dn
+| ($l | keys) as $keys
+| ([ $keys[] | select(test("^traefik[.]http[.]routers[.][^.]+[.]")) | capture("^traefik[.]http[.]routers[.](?<n>[^.]+)[.]").n ] | unique) as $routers
+| ([ $keys[] | select(test("^traefik[.]http[.]services[.][^.]+[.]")) | capture("^traefik[.]http[.]services[.](?<n>[^.]+)[.]").n ] | unique) as $svcs
+| ([ $keys[] | select(test("^traefik[.]http[.]routers[.][^.]+[.]entrypoints$")) ] | length) as $nentry
+| ([ $keys[] | select(test("^traefik[.]http[.]routers[.][^.]+[.]middlewares$")) ] | length) as $nmw
+| ([ $keys[] | select(test("^traefik[.]http[.]services[.][^.]+[.]loadbalancer[.]server[.]port$")) ] | length) as $nport
+| ([ $l | to_entries | .[] | select((.key | test("^traefik[.]http[.]routers[.][^.]+[.]rule$")) and (.value | test("Host[(]"))) ] | length) as $nhost
+| ((.value.ports // []) | length) as $nports
+| (.value.networks // ["default"]) as $nraw
+| ([ $nraw | ( (select(kind == "seq") | .[]), (select(kind == "map") | keys | .[]) ) ]) as $nets
+| ([ $nets[] | . as $n | ((($doc.networks // {}) | .[$n] | .name) // $n) ]) as $mapped
+| (($nets + $mapped) | unique) as $names
+| ([ $names[] | . as $n | $tn[] | select(. == $n) ]) as $overlap
+| [
+    {"c": ($en and (($routers | length) == 0)),
+     "m": "ERROR traefik/router-missing " + $k + ": traefik.enable=true but no router labels"},
+    {"c": ($en and (($routers | length) > 0) and ($nhost == 0)),
+     "m": "ERROR traefik/router-rule " + $k + ": no router rule with Host()"},
+    {"c": ($en and (($routers | length) > 0) and ($nentry == 0)),
+     "m": "ERROR traefik/entrypoints " + $k + ": router has no entrypoints label"},
+    {"c": ($en and ($nport == 0)),
+     "m": "ERROR traefik/service-port " + $k + ": no loadbalancer.server.port label"},
+    {"c": ($en and ($dn != null) and (([ $names[] | select(. == $dn) ] | length) == 0)),
+     "m": "ERROR traefik/network-not-attached " + $k + ": traefik.docker.network=" + $dn + " but the service is not on that network"},
+    {"c": ($en and (($nets | length) > 1) and ($dn == null)),
+     "m": "WARN traefik/no-docker-network " + $k + ": on several networks, set traefik.docker.network"},
+    {"c": ($en and (($routers | length) > 0) and (($svcs | length) > 0) and (($routers | join(",")) != ($svcs | join(",")))),
+     "m": "WARN traefik/router-service-names " + $k + ": router names [" + ($routers | join(",")) + "] differ from service names [" + ($svcs | join(",")) + "]"},
+    {"c": ($en and (($routers | length) > 0) and ($nmw == 0)),
+     "m": "INFO traefik/no-middleware " + $k + ": router has no middlewares"},
+    {"c": (($en | not) and (($overlap | length) > 0)),
+     "m": "WARN traefik/exposed-unrouted " + $k + ": on traefik network " + ($overlap | join(",")) + " without traefik.enable=true"},
+    {"c": ($en and ($nports > 0)),
+     "m": "WARN traefik/published-port " + $k + ": publishes host port(s) directly, bypassing Traefik and TLS"}
+  ]
+| .[] | select(.c == true) | .m

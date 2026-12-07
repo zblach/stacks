@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Test stub for gum: confirm answers from GUM_CONFIRM_RC, style prints its text.
+case ${1:-} in
+  confirm) exit "${GUM_CONFIRM_RC:-0}" ;;
+  style) shift; while [ $# -gt 0 ]; do case $1 in --foreground | --background | --border | --width) shift 2 ;; --*) shift ;; *) break ;; esac; done; printf '%s\n' "$*" ;;
+  *) echo "gum stub: unsupported: $*" >&2; exit 1 ;;
+esac

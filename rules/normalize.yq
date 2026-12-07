@@ -1,0 +1,5 @@
+# Shape only (safe for fmt): list-form labels -> map form, values as strings.
+# Guarded with has("labels") so services without labels are left untouched.
+with(.services[] | select(has("labels")) | .labels | select(kind == "seq");
+  . = (map(capture("^(?<key>[^=]+)=(?<value>.*)$")) | from_entries))
+| with(.services[] | select(has("labels")) | .labels[]; . = to_string)

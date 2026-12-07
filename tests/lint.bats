@@ -1,0 +1,290 @@
+#!/usr/bin/env bats
+# Run: bats tests/lint.bats   (needs yq, bats; gum/docker are stubbed)
+
+setup() {
+  PKG=$(cd "$BATS_TEST_DIRNAME/.." && pwd)
+  export PATH="$BATS_TEST_DIRNAME/bin:$PATH"
+  export STACKS_ROOT="$BATS_TEST_TMPDIR/root"
+  export STACKS_RULES="$PKG/rules"
+  cp -r "$BATS_TEST_DIRNAME/fixtures/root" "$STACKS_ROOT"
+  printf 'POSTGRES_USER=u\n' > "$STACKS_ROOT/webapp/.env"
+  printf 'HOMEPAGE_HOST=h.example.com\n' > "$STACKS_ROOT/homepage/.env"
+  STACKS="$PKG/stacks"
+}
+
+has_ids() { # has_ids id...
+  local id
+  for id in "$@"; do
+    [[ "$output" == *"$id"* ]] || { echo "missing finding: $id"; return 1; }
+  done
+}
+
+# finding LEVEL-regex stack/service rule [content]: a printed line "LEVEL stack/service[:line] rule content"
+finding() {
+  local level=$1 loc=${2//\*/[*]} rule=$3 content=${4:-} re
+  re="^$level +$loc(:[0-9]+)? +$rule( |\$)"
+  grep -Eq "$re" <<<"$output" || return 1
+  [ -z "$content" ] || grep -E "$re" <<<"$output" | grep -qF -- "$content"
+}
+nofinding() { ! finding "$@"; }
+
+@test "yaml parse error is reported, not fatal" {
+  run "$STACKS" lint invalid webapp
+  [ "$status" -eq 1 ]
+  finding ERROR "invalid/*" yaml/parse
+  [[ "$output" == *"webapp: "* ]]
+}
+
+@test "good stacks lint clean (warnings allowed) and exit 0" {
+  run "$STACKS" lint --only wud,traefik,homepage webapp homepage
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"webapp: 0 error(s), 0 warning(s)"* ]]
+  [[ "$output" == *"homepage: 0 error(s), 0 warning(s)"* ]]
+}
+
+@test "wud ruleset fires every rule on the broken fixture" {
+  run "$STACKS" lint --only wud broken
+  [ "$status" -eq 1 ]
+  has_ids wud/watch wud/tag-latest wud/tag-include-missing wud/digest-missing wud/tag-include wud/tag-include-unanchored
+}
+
+@test "wud: tag-include-missing is INFO, not WARN, when wud.watch.digest=true" {
+  run "$STACKS" lint -v --only wud broken/digested broken/unanchored
+  finding INFO broken/digested wud/tag-include-missing
+  nofinding WARN broken/digested wud/tag-include-missing
+  run "$STACKS" lint --only wud broken/digested
+  [[ "$output" != *"tag-include-missing"* ]]
+}
+
+@test "wud: correct tag regex passes, mismatched one is flagged" {
+  run "$STACKS" lint --only wud broken/routed broken/badregex
+  nofinding "[A-Z]+" broken/routed wud/tag-include
+  finding "[A-Z]+" broken/badregex wud/tag-include
+}
+
+@test "traefik ruleset fires every rule on the broken fixture" {
+  run "$STACKS" lint -v --only traefik broken
+  [ "$status" -eq 1 ]
+  has_ids traefik/router-missing traefik/router-rule traefik/entrypoints traefik/service-port \
+    traefik/network-not-attached traefik/no-docker-network traefik/router-service-names \
+    traefik/exposed-unrouted traefik/published-port traefik/no-middleware
+}
+
+@test "homepage ruleset fires every rule on the broken fixture" {
+  run "$STACKS" lint -v --only homepage broken
+  [ "$status" -eq 1 ]
+  has_ids homepage/required homepage/server-missing homepage/no-container homepage/container \
+    homepage/server-unknown homepage/group-unknown homepage/href-host homepage/no-entry
+}
+
+@test "homepage: server and group checks skipped with INFO when homepage config is absent" {
+  rm -rf "$STACKS_ROOT/homepage/config"
+  run "$STACKS" lint -v --only homepage broken/routed
+  [[ "$output" == *"homepage/config-unavailable"* ]]
+  [[ "$output" != *"homepage/server-unknown"* ]]
+}
+
+@test "INFO findings are hidden without -v" {
+  run "$STACKS" lint --only traefik webapp
+  [[ "$output" != *"no-middleware"* ]]
+  run "$STACKS" lint -v --only traefik webapp
+  [[ "$output" == *"no-middleware"* ]]
+}
+
+@test "stack/service target filters findings" {
+  run "$STACKS" lint --only wud broken/floating
+  [[ "$output" == *"broken/floating"* ]]
+  [[ "$output" != *"broken/latest"* ]]
+}
+
+@test "unknown ruleset is rejected" {
+  run "$STACKS" lint --only nope webapp
+  [ "$status" -eq 2 ]
+}
+
+@test "service targets are rejected for non-lint actions" {
+  run "$STACKS" status webapp/app
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"only work with lint"* ]]
+}
+
+@test "tier 3: docker compose resolve failure is an ERROR" {
+  DOCKER_STUB_CONFIG_FAIL='required variable POSTGRES_USER is missing a value' run "$STACKS" lint webapp
+  [ "$status" -eq 1 ]
+  finding ERROR "webapp/*" compose/resolve "required variable POSTGRES_USER"
+}
+
+@test "tier 3 with real docker compose: missing .env is caught" {
+  command -v docker >/dev/null || skip "no docker"
+  docker compose version >/dev/null 2>&1 || skip "no compose plugin"
+  # real docker, stubbed gum only
+  mkdir "$BATS_TEST_TMPDIR/gumonly"; cp "$BATS_TEST_DIRNAME/bin/gum" "$BATS_TEST_TMPDIR/gumonly/"
+  PATH="$BATS_TEST_TMPDIR/gumonly:${PATH#"$BATS_TEST_DIRNAME/bin:"}"
+  rm "$STACKS_ROOT/webapp/.env"
+  run "$STACKS" lint webapp
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"compose/resolve"* ]]
+}
+
+@test "a crashing rule is reported and does not abort the run" {
+  cp -r "$STACKS_RULES" "$BATS_TEST_TMPDIR/rules"
+  echo '.services | this is not valid yq (' > "$BATS_TEST_TMPDIR/rules/traefik.yq"
+  STACKS_RULES="$BATS_TEST_TMPDIR/rules" run "$STACKS" lint --only wud,traefik webapp
+  [ "$status" -eq 1 ]
+  finding ERROR "webapp/*" lint/rule-crashed traefik
+  [[ "$output" == *"webapp: 1 error(s)"* ]]
+}
+
+@test "lint never prints resolved secrets" {
+  printf 'POSTGRES_USER=u\nSECRET_TOKEN=hunter2hunter2\n' > "$STACKS_ROOT/webapp/.env"
+  run "$STACKS" lint -v webapp
+  [[ "$output" != *"hunter2"* ]]
+}
+
+@test "gate: up is blocked by lint errors, --no-lint bypasses" {
+  run "$STACKS" up broken
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"lint error(s)"* ]]
+  [[ "$output" != *"docker compose up"* ]]
+  run "$STACKS" up --no-lint broken
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"docker compose up -d"* ]]
+}
+
+@test "gate: clean stack comes up" {
+  run "$STACKS" up webapp
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"docker compose up -d"* ]]
+}
+
+@test "fmt: rewrites list labels to sorted map form, idempotent, keeps \$\$" {
+  run "$STACKS" fmt webapp
+  [ "$status" -eq 0 ]
+  grep -q 'homepage.container: webapp-app' "$STACKS_ROOT/webapp/compose.yaml"
+  grep -qF '^3\.\d+\.\d+$$' "$STACKS_ROOT/webapp/compose.yaml"
+  run "$STACKS" fmt webapp
+  [[ "$output" == *"already canonical"* ]]
+}
+
+@test "fmt: declined confirm leaves the file untouched" {
+  cp "$STACKS_ROOT/webapp/compose.yaml" "$BATS_TEST_TMPDIR/before.yaml"
+  GUM_CONFIRM_RC=1 run "$STACKS" fmt webapp
+  [ "$status" -eq 0 ]
+  cmp "$STACKS_ROOT/webapp/compose.yaml" "$BATS_TEST_TMPDIR/before.yaml"
+}
+
+@test "fmt: skips stacks where labels carry comments" {
+  mkdir "$STACKS_ROOT/commented"
+  printf 'services:\n  a:\n    image: x:1\n    labels:\n      # keep me\n      - wud.watch=true\n' > "$STACKS_ROOT/commented/compose.yaml"
+  cp "$STACKS_ROOT/commented/compose.yaml" "$BATS_TEST_TMPDIR/before.yaml"
+  run "$STACKS" fmt commented
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"would drop comments"* ]]
+  cmp "$STACKS_ROOT/commented/compose.yaml" "$BATS_TEST_TMPDIR/before.yaml"
+}
+
+@test "completion: script is printed" {
+  run "$STACKS" completion bash
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"complete -F _stacks stacks"* ]]
+}
+
+@test "security ruleset fires every rule on the insecure fixture" {
+  run "$STACKS" lint -v --only security insecure
+  [ "$status" -eq 1 ]
+  has_ids security/privileged security/host-namespace security/no-cap-drop security/no-new-privileges \
+    security/image-unpinned security/image-floating security/broad-mount security/env-unguarded security/secret-literal
+}
+
+@test "security: a hardened pinned service is clean, an unhardened one is flagged" {
+  run "$STACKS" lint -v --only security webapp
+  nofinding "[A-Z]+" webapp/app "security/[a-z-]+"
+  finding WARN webapp/postgres security/no-cap-drop
+}
+
+@test "security/env-unguarded: list and map caught, guarded, defaulted, HOME and escaped are not" {
+  run "$STACKS" lint -v --only security insecure
+  finding WARN insecure/unguarded security/env-unguarded
+  finding WARN insecure/unguardedmap security/env-unguarded
+  nofinding "[A-Z]+" insecure/hardened security/env-unguarded
+  run "$STACKS" lint -v --only security webapp homepage wud
+  [[ "$output" != *"security/env-unguarded"* ]]
+}
+
+@test "security/secret-literal: suffix names, literal values only; all ERROR" {
+  run "$STACKS" lint -v --only security insecure
+  finding ERROR insecure/literals security/secret-literal "DB_PASSWORD,API_KEY"
+  finding ERROR insecure/literalmap security/secret-literal ADMIN_TOKEN
+  finding WARN insecure/literals security/secret-literal SSH_PUBLIC_KEY
+  [[ "$output" != *"DB_PASSWORD,API_KEY,SSH_PUBLIC_KEY"* ]]
+  [[ "$output" != *"APP_SECRET,"* && "$output" != *"literal value for APP_SECRET"* ]]
+  [[ "$output" != *"ADMIN_PASSWORD_FILE"* && "$output" != *"NODE_ENV"* && "$output" != *"EMPTY_PASSWORD"* ]]
+  run "$STACKS" lint -v --only security webapp homepage wud
+  [[ "$output" != *"security/secret-literal"* ]]
+}
+
+@test "socket-proxy ruleset fires every rule on the insecure fixture" {
+  run "$STACKS" lint -v --only socket-proxy insecure
+  [ "$status" -eq 1 ]
+  has_ids socket-proxy/flags socket-proxy/network socket-proxy/direct
+}
+
+@test "socket-proxy/direct: short and long volume syntax are both an ERROR, a proxy is exempt" {
+  run "$STACKS" lint -v --only socket-proxy insecure
+  finding ERROR insecure/direct socket-proxy/direct
+  finding ERROR insecure/directlong socket-proxy/direct
+  nofinding "[A-Z]+" insecure/hardened socket-proxy/direct
+  nofinding "[A-Z]+" insecure/proxy socket-proxy/direct
+}
+
+@test "socket-proxy: list and map env both caught, a correct proxy is clean" {
+  run "$STACKS" lint -v --only socket-proxy insecure
+  finding ERROR insecure/proxy socket-proxy/flags "enables POST,EXEC"
+  finding ERROR insecure/proxymap socket-proxy/flags "enables VOLUMES"
+  [[ "$output" != *"insecure/hardened"* ]]
+  [[ "$output" != *"insecure/proxymap: docker-socket-proxy is on non-internal"* ]]
+}
+
+@test "completion: actions, stacks, services, flags" {
+  run "$STACKS" __complete ""
+  [[ "$output" == *"lint"* && "$output" == *"fmt"* && "$output" == *"completion"* ]]
+  run "$STACKS" __complete lint ""
+  [[ "$output" == *"webapp"* && "$output" == *"all"* ]]
+  run "$STACKS" __complete lint "webapp/"
+  [[ "$output" == *"webapp/app"* && "$output" == *"webapp/postgres"* ]]
+  run "$STACKS" __complete lint --only ""
+  [ "$output" = $'wud\ntraefik\nhomepage\nsecurity\nsocket-proxy' ]
+  run "$STACKS" __complete lint -
+  [[ "$output" == *"--only"* && "$output" == *"-v"* ]]
+  run "$STACKS" __complete up -
+  [ "$output" = "--no-lint" ]
+}
+
+@test "completion: the generated bash function completes through the CLI" {
+  mkdir "$BATS_TEST_TMPDIR/onpath"; ln -s "$STACKS" "$BATS_TEST_TMPDIR/onpath/stacks"
+  PATH="$BATS_TEST_TMPDIR/onpath:$PATH" run bash -c '
+    eval "$(stacks completion bash)"
+    COMP_WORDS=(stacks lint web); COMP_CWORD=2
+    _stacks; printf "%s\n" "${COMPREPLY[@]}"'
+  [ "$status" -eq 0 ]
+  [ "$output" = "webapp" ]
+}
+
+@test "defaults: root is ~/custom_apps and rules sit next to the real script, even through a symlink" {
+  mkdir -p "$BATS_TEST_TMPDIR/h" "$BATS_TEST_TMPDIR/bin"
+  cp -r "$STACKS_ROOT" "$BATS_TEST_TMPDIR/h/custom_apps"
+  ln -s "$STACKS" "$BATS_TEST_TMPDIR/bin/stacks"
+  unset STACKS_ROOT STACKS_RULES
+  HOME="$BATS_TEST_TMPDIR/h" run "$BATS_TEST_TMPDIR/bin/stacks" lint --only wud,traefik webapp
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"webapp: 0 error(s), 0 warning(s)"* ]]
+}
+
+@test "output format: LEVEL stack/service:line rule message, line is the service key in the file" {
+  run "$STACKS" lint -v --only security webapp
+  want=$(grep -n '^  postgres:' "$STACKS_ROOT/webapp/compose.yaml" | cut -d: -f1)
+  [[ "$output" == *"WARN  webapp/postgres:$want security/no-cap-drop no cap_drop"* ]]
+  [[ "$output" != *"security/no-cap-drop webapp/postgres"* ]]
+  run "$STACKS" lint invalid
+  [[ "$output" == *"ERROR invalid/* yaml/parse "* ]]
+}

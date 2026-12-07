@@ -1,0 +1,157 @@
+# stacks
+
+Bash CLI for the compose stacks in `~/custom_apps/<app>/compose.yaml`: `status`, `up`, `down`, `pull`, `update`, `prune`, plus `lint`, `fmt` and tab completion.
+
+```
+stacks                 the script
+rules/*.yq             yq rulesets: normalize, unescape, sort-labels, wud, traefik, homepage, security, socket-proxy
+tests/                 bats suite, fixtures, gum/docker stubs
+.devcontainer/         dev environment (shellcheck, bats, yq and gum pinned)
+```
+
+## Requirements
+
+- **bash 4+** (the script uses `mapfile`). macOS ships bash 3.2: `brew install bash` and make sure it comes first on `PATH`.
+- **[yq](https://github.com/mikefarah/yq) v4** (the Go one by mikefarah, not the Python `yq` of the same name). Developed against 4.54.3.
+- [gum](https://github.com/charmbracelet/gum), `curl`, and Docker with the Compose v2 plugin (`docker compose`).
+- GNU `sed` for `stacks update` (it edits image tags with `sed -i -E`; BSD/macOS sed will not work). Everything else is portable.
+
+## Install
+
+1. Clone the repo somewhere permanent:
+   ```
+   git clone <repo-url> ~/src/stacks
+   ```
+2. Put it on `PATH`. The script resolves its own symlink, so the rules are found next to it:
+   ```
+   ln -s ~/src/stacks/stacks ~/.local/bin/stacks
+   ```
+3. Optional, bash completion: add `source <(stacks completion bash)` to `~/.bashrc`.
+4. Optional, for `update` only: tell it where your [What's up Docker](https://github.com/getwud/wud) (WUD) instance is, outside the repo. Set `STACKS_WUD_URL`, or put the URL on one line in `~/.config/stacks/wud-url`. If WUD needs an auth header, put it in `~/.config/stacks/wud-auth` as a `Header: value` line (mode 600).
+
+Stacks are expected at `~/custom_apps/<app>/compose.yaml` by default; override the location with `STACKS_ROOT`.
+
+## Use
+
+```
+stacks                                        # no arguments: pick an action with gum
+stacks status|down|pull|prune [stack...|all]  # prune takes no stacks
+stacks lint [--only wud,traefik,homepage,security,socket-proxy] [-v] [stack[/service]...|all]
+stacks fmt [stack...]
+stacks up|update [--no-lint] [stack...|all]   # gated on lint errors
+stacks completion bash
+```
+
+Without stack arguments, `lint` and `status` cover every stack; the other actions ask you to pick stacks with `gum`. `update` only offers stacks that WUD reports an update for.
+
+- Output lines: `LEVEL stack/service:line rule message`, where line is the service key in the compose file (stack-level findings have no line). Errors exit 1; warnings and `-v` info do not.
+- Tiers per stack: (1) `yq` parse, (2) rules on the normalized view (list labels to map, `$$` to `$`), (3) `docker compose config --quiet`. Tier 3 prints nothing on success, so resolved secrets never reach output, and it only runs when `--only` is not given.
+- Homepage rules read `homepage/config/docker.yaml` and `settings.yaml` under the stacks root for valid servers and groups; if absent they skip with INFO.
+- `fmt` normalizes labels to map form, sorts them (`homepage.*`, `traefik.*`, `wud.*`), restores blank lines between services, shows `diff -u`, asks via `gum confirm`. It never touches `$$`, and refuses a stack when the rewrite would lose a comment.
+- Env overrides: `STACKS_ROOT`, `STACKS_RULES`, `STACKS_WUD_URL`. No host-specific values live in this repo: hostnames, URLs and credentials come from the environment or `~/.config/stacks/`.
+
+## Rules
+
+Every finding is `ruleset/rule`. Levels: **ERROR** fails the lint and blocks `up`/`update`, **WARN** is reported, **INFO** shows only with `-v`.
+
+Besides the rulesets, the engine reports `yaml/missing`, `yaml/parse`, `compose/services`, `compose/resolve` (tier 3) and `lint/rule-crashed`, all ERROR.
+
+**wud** (What's up Docker labels)
+
+| Rule | Level | Fires when |
+| --- | --- | --- |
+| `wud/watch` | ERROR | `wud.watch=true` is missing |
+| `wud/tag-latest` | WARN | the image has no tag or uses `:latest` |
+| `wud/tag-include-missing` | WARN, INFO with `wud.watch.digest=true` | a pinned version has no `wud.tag.include` |
+| `wud/digest-missing` | ERROR | a floating tag lacks `wud.watch.digest=true` |
+| `wud/tag-include` | ERROR | `wud.tag.include` does not match the image's own tag |
+| `wud/tag-include-unanchored` | WARN | `wud.tag.include` is not anchored `^...$` |
+
+**traefik**
+
+| Rule | Level | Fires when |
+| --- | --- | --- |
+| `traefik/router-missing` | ERROR | `traefik.enable=true` but no router labels |
+| `traefik/router-rule` | ERROR | no router rule with `Host()` |
+| `traefik/entrypoints` | ERROR | a router has no `entrypoints` label |
+| `traefik/service-port` | ERROR | no `loadbalancer.server.port` label |
+| `traefik/network-not-attached` | ERROR | `traefik.docker.network` names a network the service is not on |
+| `traefik/no-docker-network` | WARN | several networks and no `traefik.docker.network` |
+| `traefik/router-service-names` | WARN | router and service label names differ |
+| `traefik/exposed-unrouted` | WARN | on the Traefik network without `traefik.enable=true` |
+| `traefik/published-port` | WARN | publishes host ports, bypassing Traefik and TLS |
+| `traefik/no-middleware` | INFO | a router has no middlewares |
+
+**homepage**
+
+| Rule | Level | Fires when |
+| --- | --- | --- |
+| `homepage/required` | ERROR | `homepage.*` labels without both `group` and `name` |
+| `homepage/server-missing` | ERROR | `homepage.container` without `homepage.server` |
+| `homepage/container` | ERROR | `homepage.container` differs from `container_name` |
+| `homepage/server-unknown` | ERROR | `homepage.server` is not in Homepage's `docker.yaml` |
+| `homepage/no-container` | WARN | `homepage.server` without `homepage.container` (no status shown) |
+| `homepage/group-unknown` | WARN | `homepage.group` is not in the `settings.yaml` layout |
+| `homepage/href-host` | WARN | `homepage.href` host differs from the Traefik `Host()` |
+| `homepage/config-unavailable` | INFO | Homepage config files not found, server and group checks skipped |
+| `homepage/no-entry` | INFO | no `homepage.*` labels |
+
+**security**
+
+| Rule | Level | Fires when |
+| --- | --- | --- |
+| `security/privileged` | ERROR | `privileged: true` |
+| `security/host-namespace` | ERROR | host `network_mode`, `pid` or `ipc` |
+| `security/secret-literal` | ERROR, WARN for `PUBLIC_KEY` | a literal value on an environment key ending in `PASSWORD`, `SECRET`, `TOKEN` or `KEY` (key names only, values are never inspected) |
+| `security/no-cap-drop` | WARN | no `cap_drop: [ALL]` |
+| `security/no-new-privileges` | WARN | no `no-new-privileges:true` |
+| `security/image-unpinned` | WARN | no tag, or `:latest` |
+| `security/env-unguarded` | WARN | `${VAR}` in `environment` without a `:?` or default guard |
+| `security/broad-mount` | WARN | mounts `$HOME` or `/` read-write |
+| `security/image-floating` | INFO | a floating major tag such as `:18` |
+
+**socket-proxy**
+
+| Rule | Level | Fires when |
+| --- | --- | --- |
+| `socket-proxy/direct` | ERROR | a service mounts `docker.sock` in short or long volume syntax; only a `docker-socket-proxy` image may |
+| `socket-proxy/flags` | ERROR | a proxy enables a dangerous API section such as `POST`, `EXEC` or `VOLUMES` |
+| `socket-proxy/network` | ERROR | a proxy is on a network that is not `internal: true` |
+
+`:ro` on a socket mount is cosmetic; the control is `POST=0`.
+
+## Develop
+
+Running the tests needs [bats-core](https://github.com/bats-core/bats-core), and linting the script needs [ShellCheck](https://www.shellcheck.net/). The devcontainer installs both, plus pinned yq and gum, so use it. To work outside it, install bats and ShellCheck yourself (`brew install bats-core shellcheck`, or `apt-get install bats shellcheck`) alongside the requirements above. The suite stubs `gum` and `docker`, so it needs neither a Docker daemon nor a real gum. Then:
+
+```
+bats tests/lint.bats
+shellcheck stacks
+```
+
+One test uses the real `docker compose` and skips if absent. Rules are yq 4.54.3 expressions, and each rule is a list of `{c, m}` pairs. Read the pitfalls first (all hit for real):
+
+- `-f` is front-matter, use `--from-file`.
+- `select($var == x)` misbehaves, and `select(...) | "constant"` still emits when empty. Rules use `[{c, m}, ...] | .[] | select(.c == true) | .m`.
+- `.x = (expr)` evaluates against the document root; use `as` variables.
+- Avoid `\(` in strings (interpolation); use `[(]`.
+- `a | (b), (c)` runs `c` on the outer context; wrap as `a | ((b), (c))`.
+- `test` is Go RE2; WUD uses JavaScript regex. A regex RE2 cannot compile crashes that rule, reported as `ERROR lint/rule-crashed`.
+
+New ruleset: add `rules/<name>.yq`, then add the name to `rulesets=` and the default list in the `lint_findings` function in `stacks`, plus a fixture, a bats test and a section in the Rules reference above.
+
+## Known limits
+
+- Rules do not follow `extends`/`include`; tier 3 covers those.
+- `fmt` re-inserts blank lines only between top-level keys and services.
+- Label comments block `fmt` for that stack, by design.
+- Not tested: interactive `gum`, `update` against a live WUD, completion in a live shell (the function is tested by driving `COMP_WORDS`).
+- If you decline "Apply?" in `update`, the sed-edited compose files stay modified.
+
+## Acknowledgements
+
+`stacks` is glue around other people's work and bundles none of it: [yq](https://github.com/mikefarah/yq), [gum](https://github.com/charmbracelet/gum), [Docker Compose](https://github.com/docker/compose), [bats-core](https://github.com/bats-core/bats-core) and [ShellCheck](https://www.shellcheck.net/) for development. The rulesets target conventions of [What's up Docker](https://github.com/getwud/wud), [Traefik](https://traefik.io/), [Homepage](https://gethomepage.dev/) and [docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy). All are the property of their respective authors and licensed under their own terms.
+
+## License
+
+[MIT](LICENSE)

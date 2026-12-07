@@ -1,0 +1,46 @@
+# security rules. Input: normalized + unescaped compose. Output: LEVEL rule service: message
+# Each rule is a list of {c, m} pairs: condition and message (see README, "Develop"). Avoid "\(" in strings: yq treats it as interpolation.
+# secret-literal is name-based on the KEY only: suffix PASSWORD, SECRET, TOKEN or KEY is an ERROR, except PUBLIC_KEY which is a WARN.
+# It never inspects values, so it does not duplicate the commit scanner. The _FILE form (PASSWORD_FILE) never matches.
+# env-unguarded needs no name list: any unguarded interpolation in environment fails open when the variable is unset.
+. as $doc
+| $doc.services | to_entries | .[]
+| .key as $k
+| (.value.image // "") as $img
+| (((.value.privileged) | tostring) == "true") as $priv
+| (((.value.network_mode // "") == "host") or ((.value.pid // "") == "host") or ((.value.ipc // "") == "host")) as $hostns
+| ([ (.value.cap_drop // [])[] | select(. == "ALL") ] | length) as $ncd
+| ([ (.value.security_opt // [])[] | select(test("^no-new-privileges([:=]true)?$")) ] | length) as $nnp
+| ($img | test("[$]")) as $interp
+| ($img | test("@sha256:")) as $digest
+| ($img | sub("^.*/"; "")) as $last
+| ($last | test(":")) as $hastag
+| (($last | sub("^[^:]*:"; ""))) as $tag
+| ([ (.value.volumes // [])[] | select(kind == "scalar") | select(test("^(/|[$][{]HOME[}]|~):")) | select(test(":ro([,]|$)") | not) ] | length) as $nbroad
+| ([ (.value.environment // {}) | ( (select(kind == "seq") | .[]), (select(kind == "map") | to_entries | .[] | .value) ) | tostring | select(test("(^|[^$])[$][{][A-Za-z_][A-Za-z0-9_]*[}]")) | select(test("[$][{]HOME[}]") | not) ] | length) as $nungd
+| ([ (.value.environment // {}) | ( (select(kind == "seq") | .[] | select(test("=")) | capture("^(?<k>[^=]+)=(?<v>.*)$")), (select(kind == "map") | to_entries | .[] | {"k": .key, "v": ((.value // "") | tostring)}) ) | select((.v != "") and ((.v | test("[$][{]")) | not)) ]) as $lits
+| ([ $lits[] | select(.k | test("(PASSWORD|SECRET|TOKEN|KEY)$")) | select(.k | test("PUBLIC_KEY$") | not) | .k ]) as $lithi
+| ([ $lits[] | select(.k | test("PUBLIC_KEY$")) | .k ]) as $litpub
+| [
+    {"c": $priv,
+     "m": "ERROR security/privileged " + $k + ": privileged: true gives the container the whole host"},
+    {"c": $hostns,
+     "m": "ERROR security/host-namespace " + $k + ": host network_mode, pid or ipc shares the host namespace"},
+    {"c": ($ncd == 0),
+     "m": "WARN security/no-cap-drop " + $k + ": no cap_drop: [ALL]"},
+    {"c": ($nnp == 0),
+     "m": "WARN security/no-new-privileges " + $k + ": security_opt lacks no-new-privileges:true"},
+    {"c": (($img != "") and ($interp | not) and ($digest | not) and (($hastag | not) or ($tag == "latest"))),
+     "m": "WARN security/image-unpinned " + $k + ": image " + $img + " has no pinned tag"},
+    {"c": (($img != "") and ($interp | not) and ($digest | not) and $hastag and ($tag != "latest") and ($tag | test("^v?[0-9]+$|^[a-z]+[0-9]+$"))),
+     "m": "INFO security/image-floating " + $k + ": image tag " + $tag + " is a floating major"},
+    {"c": (($lithi | length) > 0),
+     "m": "ERROR security/secret-literal " + $k + ": literal value for " + ($lithi | join(",")) + ", source it from .env"},
+    {"c": (($litpub | length) > 0),
+     "m": "WARN security/secret-literal " + $k + ": literal value for " + ($litpub | join(",")) + ", a public key is fine in git but check it is not a private one"},
+    {"c": ($nungd > 0),
+     "m": "WARN security/env-unguarded " + $k + ": environment interpolates an unguarded variable, use the fail-closed form with a message"},
+    {"c": ($nbroad > 0),
+     "m": "WARN security/broad-mount " + $k + ": mounts HOME or / read-write"}
+  ]
+| .[] | select(.c == true) | .m

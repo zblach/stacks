@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Test stub for docker: compose version/config succeed (or fail with DOCKER_STUB_CONFIG_FAIL);
+# anything else is echoed so tests can assert whether it ran.
+if [ "${1:-}" = compose ]; then
+  case " $* " in
+    *" version "*) exit 0 ;;
+    *" config "*) if [ -n "${DOCKER_STUB_CONFIG_FAIL:-}" ]; then echo "$DOCKER_STUB_CONFIG_FAIL" >&2; exit 1; fi; exit 0 ;;
+  esac
+fi
+echo "docker $*"

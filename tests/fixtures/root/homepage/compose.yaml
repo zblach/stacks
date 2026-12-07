@@ -1,0 +1,39 @@
+name: homepage
+
+services:
+  app:
+    container_name: homepage-app
+    image: example/dashboard:1.0.0
+    restart: unless-stopped
+    init: true
+    environment:
+      HOMEPAGE_ALLOWED_HOSTS: ${HOMEPAGE_HOST:?set HOMEPAGE_HOST}
+    volumes:
+      - ./config:/app/config
+    depends_on: [socket-proxy]
+    networks: [default, traefik_proxy, socket]
+    labels:
+      - wud.watch=true
+      - wud.tag.include=^1\.\d+\.\d+$$
+      - traefik.enable=true
+      - traefik.docker.network=traefik_proxy
+      - traefik.http.routers.home-example.rule=Host(`${HOMEPAGE_HOST}`)
+      - traefik.http.routers.home-example.entrypoints=web
+      - traefik.http.services.home-example.loadbalancer.server.port=3000
+
+  socket-proxy:
+    image: example/docker-socket-proxy:1.0
+    restart: unless-stopped
+    environment:
+      - CONTAINERS=1
+      - POST=0
+    networks: [socket]
+    labels:
+      - wud.watch=true
+      - wud.watch.digest=true
+
+networks:
+  traefik_proxy:
+    external: true
+  socket:
+    internal: true

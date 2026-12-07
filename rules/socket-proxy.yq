@@ -1,0 +1,22 @@
+# socket-proxy rules: docker.sock exposure. Input: normalized + unescaped compose.
+# Each rule is a list of {c, m} pairs: condition and message (see README, "Develop"). Avoid "\(" in strings: yq treats it as interpolation.
+# Note: ":ro" on a docker.sock mount is cosmetic (a read-only bind of a Unix socket still allows API writes).
+# The control is the proxy's POST=0, which socket-proxy-flags enforces.
+. as $doc
+| $doc.services | to_entries | .[]
+| .key as $k
+| ((.value.image // "") | test("docker-socket-proxy")) as $isproxy
+| ([ (.value.volumes // [])[] | ((select(kind == "scalar") | .), (select(kind == "map") | (.source // ""))) | select(test("docker[.]sock")) ] | length) as $nsock
+| ([ (.value.environment // {}) | ( (select(kind == "seq") | .[] | select(test("^(POST|EXEC|BUILD|COMMIT|CONFIGS|PLUGINS|SECRETS|SERVICES|SWARM|SYSTEM|VOLUMES|AUTH|NODES|TASKS|SESSION)=(1|true)$")) | sub("=.*$"; "")), (select(kind == "map") | to_entries | .[] | select((.key | test("^(POST|EXEC|BUILD|COMMIT|CONFIGS|PLUGINS|SECRETS|SERVICES|SWARM|SYSTEM|VOLUMES|AUTH|NODES|TASKS|SESSION)$")) and ((.value | tostring) | test("^(1|true)$"))) | .key) ) ]) as $flags
+| (.value.networks // ["default"]) as $nraw
+| ([ $nraw | ( (select(kind == "seq") | .[]), (select(kind == "map") | keys | .[]) ) ]) as $nets
+| ([ $nets[] | . as $n | select(((($doc.networks // {}) | .[$n] | .internal) != true)) ]) as $open
+| [
+    {"c": ($isproxy and (($flags | length) > 0)),
+     "m": "ERROR socket-proxy/flags " + $k + ": docker-socket-proxy enables " + ($flags | join(","))},
+    {"c": ($isproxy and (($open | length) > 0)),
+     "m": "ERROR socket-proxy/network " + $k + ": docker-socket-proxy is on non-internal network(s) " + ($open | join(","))},
+    {"c": (($nsock > 0) and ($isproxy | not)),
+     "m": "ERROR socket-proxy/direct " + $k + ": mounts docker.sock directly, route it through a docker-socket-proxy"}
+  ]
+| .[] | select(.c == true) | .m

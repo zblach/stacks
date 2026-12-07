@@ -1,0 +1,108 @@
+services:
+  nolabels:
+    image: example/plain:1.2.3
+  floating:
+    image: example/float:stable
+    labels:
+      wud.watch: true
+  latest:
+    image: example/latest
+    labels:
+      - wud.watch=true
+      - wud.watch.digest=true
+  badregex:
+    image: example/thing:4.2.0
+    labels:
+      - wud.watch=true
+      - wud.tag.include=^3\.\d+\.\d+$$
+  unanchored:
+    image: example/un:2.0.0
+    labels:
+      - wud.watch=true
+      - wud.tag.include=2\.\d+
+  routed:
+    image: example/routed:1.0.0
+    ports:
+      - 8080:80
+    networks: [default, edge]
+    labels:
+      - wud.watch=true
+      - wud.tag.include=^1\.\d+\.\d+$$
+      - traefik.enable=true
+      - traefik.docker.network=edge
+      - traefik.http.routers.r1.entrypoints=web
+      - traefik.http.services.s1.loadbalancer.server.port=80
+      - homepage.group=Nope
+      - homepage.server=ghost-docker
+      - homepage.container=wrong-name
+  db:
+    image: example/db:5.0.0
+    networks: [edge]
+    labels:
+      - wud.watch=true
+      - wud.tag.include=^5\.\d+\.\d+$$
+  norouter:
+    image: example/nr:1.0.0
+    labels:
+      - traefik.enable=true
+  noentry:
+    image: example/ne:1.0.0
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.ne.rule=Host(`ne.example.com`)
+      - traefik.http.services.ne.loadbalancer.server.port=80
+  netless:
+    image: example/nl:1.0.0
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=elsewhere
+      - traefik.http.routers.nl.rule=Host(`nl.example.com`)
+      - traefik.http.routers.nl.entrypoints=web
+      - traefik.http.services.nl.loadbalancer.server.port=80
+  multinet:
+    image: example/mn:1.0.0
+    networks: [default, edge]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.mn.rule=Host(`mn.example.com`)
+      - traefik.http.routers.mn.entrypoints=web
+      - traefik.http.routers.mn.middlewares=auth
+      - traefik.http.services.mn.loadbalancer.server.port=80
+  hpreq:
+    image: example/hr:1.0.0
+    labels:
+      - homepage.icon=mdi-help
+  hpserver:
+    image: example/hs:1.0.0
+    container_name: hs
+    labels:
+      - homepage.group=Apps
+      - homepage.name=HS
+      - homepage.server=my-docker
+  hpctr:
+    image: example/hc:1.0.0
+    container_name: hc
+    labels:
+      - homepage.group=Apps
+      - homepage.name=HC
+      - homepage.container=hc
+  hrefmm:
+    image: example/hm:1.0.0
+    container_name: hm
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.hm.rule=Host(`a.example.com`)
+      - traefik.http.routers.hm.entrypoints=web
+      - traefik.http.services.hm.loadbalancer.server.port=80
+      - homepage.group=Apps
+      - homepage.name=HM
+      - homepage.href=https://b.example.com
+  digested:
+    image: example/digested:2.1
+    labels:
+      - wud.watch=true
+      - wud.watch.digest=true
+
+networks:
+  edge:
+    external: true

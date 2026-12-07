@@ -1,0 +1,11 @@
+# local snapshots and archives
+*.tar.gz
+
+# secrets and local config
+.env
+.env.*
+
+# OS / editor cruft
+.DS_Store
+.idea/
+.vscode/
