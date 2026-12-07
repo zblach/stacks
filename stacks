@@ -1,17 +1,64 @@
 #!/usr/bin/env bash
-# usage: stacks [status|up|down|pull|update|prune|lint|fmt] [stack[/service]...|all]
-#        stacks lint [--only wud,traefik,homepage] [-v] [stack[/service]...|all]
-#        stacks up|update [--no-lint] [stack...|all]
-#        stacks completion bash
+#: Usage: stacks [action] [options] [stack[/service]...|all]
+#:
+#: Actions:
+#:   status | down | pull        docker compose ps -a / down / pull in each stack
+#:   up | update                 bring stacks up (update: bump image tags from WUD
+#:                               first); gated on lint errors
+#:   prune                       docker image prune
+#:   list                        print the stacks found under STACKS_ROOT, one per line
+#:   lint                        check stacks against the rulesets
+#:   fmt                         normalize and sort compose labels (asks first)
+#:   completion bash             print the bash completion script
+#:
+#: Options:
+#:   --only a,b      lint: run only these rulesets
+#:                   (wud, traefik, homepage, security, socket-proxy)
+#:   -v              lint: also show INFO findings
+#:   --no-lint       up, update: skip the lint gate
+#:   -h, --help      show this help
+#:   -V, --version   show the version
+#:
+#: With no action, pick one with gum. lint and status default to all stacks;
+#: lint also takes stack/service. Other actions ask which stacks, or take 'all'.
+#:
+#: Environment:
+#:   STACKS_ROOT      directory of stacks, one per subdirectory (default ~/custom_apps)
+#:   STACKS_RULES     rules directory (default: rules/ next to this script)
+#:   STACKS_WUD_URL   WUD base URL for update (or one line in ~/.config/stacks/wud-url)
+#:   NO_COLOR         disable colored lint output
+#:   update reads the WUD auth header from ~/.config/stacks/wud-auth.
 # shellcheck disable=SC2329  # do_* functions are invoked dynamically as "do_$cmd"
 set -u
+# Stamped with the release tag by the release workflow; "dev" in a clone.
+VERSION=dev
+self=$(readlink -f "$0")
+here=$(dirname "$self")
+
+usage() { sed -n 's/^#: \{0,1\}//p' "$self"; }
+version_string() {
+  local v=$VERSION d
+  if [ "$v" = dev ] && [ -e "$here/.git" ] && d=$(git -C "$here" describe --tags --always --dirty 2>/dev/null); then v=$d; fi
+  echo "stacks $v"
+}
+
+# Help and version need none of the tools below, so handle them first
+# (but never while the shell is asking us for completions).
+if [ "${1:-}" != __complete ]; then
+  for a in "$@"; do
+    case $a in
+      -h | --help) usage; exit 0 ;;
+      -V | --version) version_string; exit 0 ;;
+    esac
+  done
+fi
+
 need() { command -v "$1" >/dev/null || { echo "$1 not found" >&2; exit 1; }; }
 need gum
 need curl
 need docker
 docker compose version >/dev/null 2>&1 || { echo "docker compose (v2 plugin) not found" >&2; exit 1; }
 need yq
-here=$(dirname "$(readlink -f "$0")")
 root=${STACKS_ROOT:-$HOME/custom_apps}
 rules=${STACKS_RULES:-$here/rules}
 wud=${STACKS_WUD_URL:-$(cat "$HOME/.config/stacks/wud-url" 2>/dev/null || true)}
@@ -98,7 +145,7 @@ print_finding() {
     ln=$(SVC=$svc yq '.services[strenv(SVC)] | key | line' "$file" 2>/dev/null) || ln=0
     [ "${ln:-0}" -gt 0 ] 2>/dev/null && loc=$loc:$ln
   fi
-  if [ -t 1 ]; then
+  if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
     z=$'\033[0m'
     case $level in ERROR) c=$'\033[31m';; WARN) c=$'\033[33m';; *) c=$'\033[2m';; esac
   fi
@@ -203,16 +250,20 @@ complete_words() {
   local n=$# cmd prev cur s f
   [ "$n" -ge 1 ] || return 0
   cur=${!n}
-  if [ "$n" -eq 1 ]; then printf '%s\n' "${actions[@]}" completion; return; fi
+  if [ "$n" -eq 1 ]; then
+    if [[ $cur == -* ]]; then printf '%s\n' --help --version; else printf '%s\n' "${actions[@]}" completion list; fi
+    return
+  fi
   cmd=$1
   prev=${*:n-1:1}
   case $cmd in
     completion) echo bash; return;;
-    prune) return;;
+    prune | list) return;;
   esac
   if [ "$prev" = --only ]; then printf '%s\n' "${rulesets[@]}"; return; fi
   if [[ $cur == -* ]]; then
     case $cmd in lint) printf '%s\n' --only -v;; up | update) echo --no-lint;; esac
+    echo --help
     return
   fi
   if [ "$cmd" = lint ] && [[ $cur == */* ]]; then
@@ -250,11 +301,15 @@ do_update() {
 
 cmd=${1:-}; shift || true
 case $cmd in
+  list)
+    found=$(list_stacks)
+    [ -n "$found" ] || { echo "no stacks found in $root" >&2; exit 1; }
+    echo "$found"; exit ;;
   completion) completion_script "${1:-bash}"; exit ;;
   __complete) complete_words "$@"; exit ;;
 esac
 [ -n "$cmd" ] || cmd=$(gum choose --header "Action" "${actions[@]}") || exit
-[[ " ${actions[*]} " == *" $cmd "* ]] || { echo "unknown: $cmd" >&2; exit 2; }
+[[ " ${actions[*]} " == *" $cmd "* ]] || { echo "unknown action: $cmd (try: stacks --help)" >&2; exit 2; }
 [ "$cmd" != prune ] || { echo "+ stacks prune" >&2; exec docker image prune; }
 
 args=()
@@ -264,6 +319,7 @@ while [ $# -gt 0 ]; do
     -v) LINT_VERBOSE=1;;
     --only) [ $# -ge 2 ] || { echo "--only needs a value" >&2; exit 2; }; LINT_ONLY=$2; shift;;
     --only=*) LINT_ONLY=${1#--only=};;
+    -*) echo "unknown option: $1 (try: stacks --help)" >&2; exit 2;;
     *) args+=("$1");;
   esac
   shift

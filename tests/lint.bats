@@ -264,6 +264,65 @@ nofinding() { ! finding "$@"; }
   [[ "$output" != *"insecure/proxymap: docker-socket-proxy is on non-internal"* ]]
 }
 
+@test "list: prints the stacks under the root, one per line, and exits 0" {
+  run "$STACKS" list
+  [ "$status" -eq 0 ]
+  [ "$output" = $'broken\nhomepage\ninsecure\ninvalid\nwebapp' ]
+}
+
+@test "list: an empty root is an error" {
+  STACKS_ROOT="$BATS_TEST_TMPDIR/none" run "$STACKS" list
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no stacks found"* ]]
+}
+
+# A PATH with only the basics: proves --help/--version run before the dependency checks.
+barepath() {
+  local t d="$BATS_TEST_TMPDIR/bare"
+  mkdir -p "$d"
+  for t in bash env dirname readlink sed cat; do ln -sf "$(command -v "$t")" "$d/$t"; done
+  echo "$d"
+}
+
+@test "help: --help, -h and 'lint --help' print usage and exit 0, even without yq, gum or docker" {
+  local bare; bare=$(barepath)
+  for args in "--help" "-h" "lint --help" "up -h"; do
+    # shellcheck disable=SC2086
+    PATH="$bare" run "$STACKS" $args
+    [ "$status" -eq 0 ]
+    [[ "$output" == "Usage: stacks"* ]]
+  done
+  [[ "$output" == *"STACKS_ROOT"* && "$output" == *"--no-lint"* && "$output" == *"list "* ]]
+}
+
+@test "version: --version and -V print 'stacks <version>' and exit 0, even without dependencies" {
+  local bare; bare=$(barepath)
+  PATH="$bare" run "$STACKS" --version
+  [ "$status" -eq 0 ]
+  [[ "$output" == "stacks "* && "$output" != *$'\n'* ]]
+  PATH="$bare" run "$STACKS" -V
+  [ "$status" -eq 0 ]
+  [[ "$output" == "stacks "* ]]
+}
+
+@test "version: the release stamp (sed on VERSION=dev) is what --version reports" {
+  grep -qx 'VERSION=dev' "$STACKS"
+  sed 's/^VERSION=dev$/VERSION=9.8.7/' "$STACKS" > "$BATS_TEST_TMPDIR/stamped"
+  chmod +x "$BATS_TEST_TMPDIR/stamped"
+  run "$BATS_TEST_TMPDIR/stamped" --version
+  [ "$status" -eq 0 ]
+  [ "$output" = "stacks 9.8.7" ]
+}
+
+@test "errors: unknown action and unknown option exit 2 and point at --help" {
+  run "$STACKS" frobnicate
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"unknown action: frobnicate"* && "$output" == *"stacks --help"* ]]
+  run "$STACKS" lint --bogus webapp
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"unknown option: --bogus"* && "$output" == *"stacks --help"* ]]
+}
+
 @test "completion: actions, stacks, services, flags" {
   run "$STACKS" __complete ""
   [[ "$output" == *"lint"* && "$output" == *"fmt"* && "$output" == *"completion"* ]]
@@ -276,7 +335,16 @@ nofinding() { ! finding "$@"; }
   run "$STACKS" __complete lint -
   [[ "$output" == *"--only"* && "$output" == *"-v"* ]]
   run "$STACKS" __complete up -
-  [ "$output" = "--no-lint" ]
+  [ "$output" = $'--no-lint\n--help' ]
+  run "$STACKS" __complete lint -
+  [[ "$output" == *"--help"* ]]
+  run "$STACKS" __complete -
+  [ "$output" = $'--help\n--version' ]
+  run "$STACKS" __complete ""
+  [[ "$output" == *"list"* ]]
+  # while completing, --help is a word to complete, not a request for usage
+  run "$STACKS" __complete lint --help
+  [[ "$output" != *"Usage:"* ]]
 }
 
 @test "completion: the generated bash function completes through the CLI" {

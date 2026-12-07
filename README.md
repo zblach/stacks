@@ -55,6 +55,8 @@ Stacks are expected at `~/custom_apps/<app>/compose.yaml` by default; override t
 
 ```
 stacks                                        # no arguments: pick an action with gum
+stacks list                                   # the stacks found under STACKS_ROOT, one per line
+stacks --help | --version
 stacks status|down|pull|prune [stack...|all]  # prune takes no stacks
 stacks lint [--only wud,traefik,homepage,security,socket-proxy] [-v] [stack[/service]...|all]
 stacks fmt [stack...]
@@ -64,6 +66,7 @@ stacks completion bash
 
 Without stack arguments, `lint` and `status` cover every stack; the other actions ask you to pick stacks with `gum`. `update` only offers stacks that WUD reports an update for.
 
+- `--version` prints `stacks <version>`. Releases carry the tag (stamped into the script by the release workflow); a clone reports `git describe`, or `dev` outside a git checkout. `--help` works without any of the requirements installed. Unknown actions and options exit 2. `NO_COLOR` turns off colored lint output.
 - Output lines: `LEVEL stack/service:line rule message`, where line is the service key in the compose file (stack-level findings have no line). Errors exit 1; warnings and `-v` info do not.
 - Tiers per stack: (1) `yq` parse, (2) rules on the normalized view (list labels to map, `$$` to `$`), (3) `docker compose config --quiet`. Tier 3 prints nothing on success, so resolved secrets never reach output, and it only runs when `--only` is not given.
 - Homepage rules read `homepage/config/docker.yaml` and `settings.yaml` under the stacks root for valid servers and groups; if absent they skip with INFO.
@@ -159,7 +162,7 @@ One test uses the real `docker compose` and skips if absent. Rules are yq 4.54.3
 - `a | (b), (c)` runs `c` on the outer context; wrap as `a | ((b), (c))`.
 - `test` is Go RE2; WUD uses JavaScript regex. A regex RE2 cannot compile crashes that rule, reported as `ERROR lint/rule-crashed`.
 
-Releases: push a tag such as `v0.1.0`. [release.yml](.github/workflows/release.yml) builds `stacks-<version>.tar.gz` (`stacks`, `rules/`, `LICENSE`, `README.md`), attests it and publishes the release. Tool versions are pinned in `mise.toml`, `mise.dev.toml` and `.devcontainer/post-create.sh`; keep them in step.
+Releases: push a tag such as `v0.1.0`. [release.yml](.github/workflows/release.yml) stamps the version into the script (`VERSION=dev` becomes the tag), builds `stacks-<version>.tar.gz` (`stacks`, `rules/`, `LICENSE`, `README.md`), attests it and publishes the release. Tool versions are pinned in `mise.toml`, `mise.dev.toml` and `.devcontainer/post-create.sh`; keep them in step.
 
 New ruleset: add `rules/<name>.yq`, then add the name to `rulesets=` and the default list in the `lint_findings` function in `stacks`, plus a fixture, a bats test and a section in the Rules reference above.
 

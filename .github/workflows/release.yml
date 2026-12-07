@@ -2,7 +2,7 @@ name: release
 
 # Push a tag like v0.1.0 to publish a release. The tarball holds `stacks` and
 # `rules/` side by side at its top level, which is what the script (and mise's
-# github: backend) expects. The asset is attested, so mise can verify it.
+# github: backend) expects. The tag is stamped into the script as its version. The asset is attested, so mise can verify it.
 on:
   push:
     tags: ['v*']
@@ -20,6 +20,10 @@ jobs:
       - name: Build tarball
         run: |
           version=${GITHUB_REF_NAME#v}
+          # stamp the release version into the script, and fail if the stamp did not take
+          sed -i "s/^VERSION=dev$/VERSION=${version}/" stacks
+          grep -qx "VERSION=${version}" stacks
+          ./stacks --version
           mkdir dist
           tar -czf "dist/stacks-${version}.tar.gz" stacks rules LICENSE README.md
           tar -tzvf "dist/stacks-${version}.tar.gz"
