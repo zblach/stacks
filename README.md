@@ -1,5 +1,7 @@
 # stacks
 
+[![ci](https://github.com/zblach/stacks/actions/workflows/ci.yml/badge.svg)](https://github.com/zblach/stacks/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Bash CLI for the compose stacks in `~/custom_apps/<app>/compose.yaml`: `status`, `up`, `down`, `pull`, `update`, `prune`, plus `lint`, `fmt` and tab completion.
 
 ```

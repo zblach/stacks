@@ -12,7 +12,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Same pinned tooling as the devcontainer: shellcheck, bats, yq, gum.
       - name: Install tooling
         run: bash .devcontainer/post-create.sh
