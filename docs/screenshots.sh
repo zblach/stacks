@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerates docs/*.svg: real `stacks` output (rendered by gum) captured by freeze.
+# Regenerates docs/*.png: real `stacks` output (rendered by gum) captured by freeze.
 # Uses the test fixtures and the stub docker, so it needs no stacks of its own and
 # shows nothing from a real setup. Run it in the devcontainer, which has freeze, gum
 # and util-linux `script` (freeze insists on a terminal for its input):
@@ -15,17 +15,18 @@ export PATH="$bin:$PATH" STACKS_ROOT="$repo/tests/fixtures/root" STACKS_RULES="$
 export TERM=xterm-256color COLORTERM=truecolor   # without these gum emits no color
 
 # shot NAME COMMAND: run COMMAND (no double quotes in it) on a pty and render its output
-# to docs/NAME.svg. freeze refuses a command that exits non-zero, and lint does when it
+# to docs/NAME.png. freeze refuses a command that exits non-zero, and lint does when it
 # finds errors, which is the point, so the command runs inside `bash -c "...; true"`.
-# A system font keeps the SVG small (freeze would otherwise embed a font, ~360 KB).
+# PNG, not SVG: an SVG on GitHub renders with whatever font the viewer has, which breaks
+# the box-drawing alignment. A PNG carries its own font (freeze's bundled JetBrains Mono).
 shot() {
   local cmd
-  cmd=$(printf '%q ' freeze --execute "bash -c \"$2; true\"" --language ansi --window --font.family monospace \
-    --padding 20,24 --margin 0 -o "$repo/docs/$1.svg")
-  rm -f "$repo/docs/$1.svg"
+  cmd=$(printf '%q ' freeze --execute "bash -c \"$2; true\"" --language ansi --window \
+    --padding 20,24 --margin 0 -o "$repo/docs/$1.png")
+  rm -f "$repo/docs/$1.png"
   script -qec "$cmd" /dev/null >/dev/null
-  [ -s "$repo/docs/$1.svg" ] || { echo "freeze wrote no docs/$1.svg" >&2; exit 1; }
-  echo "wrote docs/$1.svg"
+  [ -s "$repo/docs/$1.png" ] || { echo "freeze wrote no docs/$1.png" >&2; exit 1; }
+  echo "wrote docs/$1.png"
 }
 
 shot status "stacks status webapp homepage invalid"

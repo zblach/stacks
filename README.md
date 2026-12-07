@@ -66,9 +66,9 @@ stacks up|update [--no-lint] [stack...|all]   # gated on lint errors
 stacks completion bash
 ```
 
-![stacks status: one table across stacks](docs/status.svg)
+<img src="docs/status.png" alt="stacks status: one table across stacks" width="900">
 
-![stacks lint: errors first per stack, then a summary](docs/lint.svg)
+<img src="docs/lint.png" alt="stacks lint: errors first per stack, then a summary" width="900">
 
 Without stack arguments, `lint` and `status` cover every stack; the other actions ask you to pick stacks with `gum`. `update` only offers stacks that WUD reports an update for.
 
