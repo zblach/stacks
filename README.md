@@ -20,7 +20,7 @@ tests/                 bats suite, fixtures, gum/docker stubs
 
 1. Clone the repo somewhere permanent:
    ```
-   git clone <repo-url> ~/src/stacks
+   git clone https://github.com/zblach/stacks.git ~/src/stacks
    ```
 2. Put it on `PATH`. The script resolves its own symlink, so the rules are found next to it:
    ```
