@@ -4,6 +4,10 @@
 
 Bash CLI for the compose stacks in `~/custom_apps/<app>/compose.yaml`: `status`, `up`, `down`, `pull`, `update`, `prune`, plus `lint`, `fmt` and tab completion.
 
+<img src="docs/status.png" alt="stacks status: one table across stacks" width="900">
+
+<img src="docs/lint.png" alt="stacks lint: errors first per stack, then a summary" width="900">
+
 ```
 stacks                 the script
 rules/*.yq             yq rulesets: normalize, unescape, sort-labels, wud, traefik, homepage, security, socket-proxy
@@ -65,10 +69,6 @@ stacks fmt [stack...]
 stacks up|update [--no-lint] [stack...|all]   # gated on lint errors
 stacks completion bash
 ```
-
-<img src="docs/status.png" alt="stacks status: one table across stacks" width="900">
-
-<img src="docs/lint.png" alt="stacks lint: errors first per stack, then a summary" width="900">
 
 Without stack arguments, `lint` and `status` cover every stack; the other actions ask you to pick stacks with `gum`. `update` only offers stacks that WUD reports an update for.
 
