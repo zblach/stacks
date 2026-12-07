@@ -15,6 +15,13 @@ if [ "${1:-}" = compose ]; then
           echo '{"Service":"app","Image":"sha256:2a7a6ba54f9dd78e471c62323a12f976f96304da19f91b29626bcff3f0943757","Status":"Up 11 hours","Publishers":null}' ;;
       esac
       exit 0 ;;
+    *" config --format json"*)
+      # shellcheck disable=SC2016  # the backticks are Traefik rule syntax, not command substitution
+      case ${PWD##*/} in
+        webapp) echo '{"services":{"app":{"labels":{"traefik.http.routers.app-example.rule":"Host(`app.example.com`)","traefik.http.routers.alt.rule":"Host(`alt.example.com`) || Host(`app.example.com`)","homepage.href":"https://ignored.example.com"}},"postgres":{}}}' ;;
+        homepage) echo '{"services":{"app":{"labels":{"homepage.href":"https://h.example.com/dash"}},"socket-proxy":{}}}' ;;
+      esac
+      exit 0 ;;
     *" config "*) if [ -n "${DOCKER_STUB_CONFIG_FAIL:-}" ]; then echo "$DOCKER_STUB_CONFIG_FAIL" >&2; exit 1; fi; exit 0 ;;
   esac
 fi

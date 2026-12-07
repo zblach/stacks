@@ -17,6 +17,6 @@ jobs:
       - name: Install tooling
         run: bash .devcontainer/post-create.sh
       - name: ShellCheck
-        run: shellcheck stacks
+        run: shellcheck stacks docs/screenshots.sh
       - name: Tests
         run: bats tests/lint.bats

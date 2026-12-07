@@ -3,4 +3,4 @@
 # ShellCheck) live in mise.dev.toml. Installing stacks itself is in the README.
 [tools]
 yq = "4.54.3"
-gum = "0.16.2"
+gum = "2.0.2"

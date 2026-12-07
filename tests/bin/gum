@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Test stub for gum: confirm answers from GUM_CONFIRM_RC, style prints its text.
+# Test stub for gum: confirm answers from GUM_CONFIRM_RC, style prints its text, table runs the real gum.
 case ${1:-} in
   confirm) exit "${GUM_CONFIRM_RC:-0}" ;;
-  style) shift; while [ $# -gt 0 ]; do case $1 in --foreground | --background | --border | --width) shift 2 ;; --*) shift ;; *) break ;; esac; done; printf '%s\n' "$*" ;;
+  table) # rendering is gum's job, so tests use the real one (tests skip when it is absent)
+    real=$(PATH=${PATH#"$(dirname "$0"):"} command -v gum) || { echo "gum stub: no real gum for table" >&2; exit 1; }
+    exec "$real" "$@" ;;
+  style) shift; while [ $# -gt 0 ]; do case $1 in --foreground | --background | --border | --width | --margin | --padding | --align | --height) shift 2 ;; --*) shift ;; *) break ;; esac; done; printf '%s\n' "$@" ;;
   *) echo "gum stub: unsupported: $*" >&2; exit 1 ;;
 esac

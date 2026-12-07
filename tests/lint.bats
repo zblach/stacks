@@ -103,6 +103,29 @@ nofinding() { ! finding "$@"; }
   [[ "$output" != *"homepage/server-unknown"* ]]
 }
 
+@test "findings are grouped per stack by severity: ERROR, then WARN, then INFO" {
+  run "$STACKS" lint -v broken
+  # no ERROR after the first WARN, no WARN or ERROR after the first INFO
+  awk '/^WARN/ { w = 1 } /^INFO/ { i = 1 } /^ERROR/ && w { bad = 1 } /^(ERROR|WARN)/ && i { bad = 1 } END { exit bad }' <<<"$output"
+  grep -q '^ERROR' <<<"$output" && grep -q '^WARN' <<<"$output" && grep -q '^INFO' <<<"$output"
+  # within one stack the grouping restarts: each stack lists its own errors first
+  run "$STACKS" lint --only security webapp insecure
+  e_line=$(grep -n '^ERROR insecure/' <<<"$output" | head -1 | cut -d: -f1)
+  w_line=$(grep -n '^WARN  insecure/' <<<"$output" | head -1 | cut -d: -f1)
+  [ "$e_line" -lt "$w_line" ]
+}
+
+@test "findings are colored on a terminal (gum must see the tty, so its output is not piped through a filter)" {
+  needs_real_gum
+  script --version 2>&1 | grep -q util-linux || skip "needs util-linux script(1) to get a pty"
+  mkdir "$BATS_TEST_TMPDIR/realgum"
+  ln -s "$BATS_TEST_DIRNAME/bin/docker" "$BATS_TEST_TMPDIR/realgum/docker"
+  PATH="$BATS_TEST_TMPDIR/realgum:${PATH#"$BATS_TEST_DIRNAME/bin:"}" TERM=xterm-256color COLORTERM=truecolor \
+    run script -qec "$STACKS lint --only security insecure/literals" /dev/null
+  [[ "$output" == *$'\e[31mERROR'* ]]
+  [[ "$output" == *$'\e[33mWARN'* ]]
+}
+
 @test "INFO findings are hidden without -v" {
   run "$STACKS" lint --only traefik webapp
   [[ "$output" != *"no-middleware"* ]]
@@ -264,21 +287,25 @@ nofinding() { ! finding "$@"; }
   [[ "$output" != *"insecure/proxymap: docker-socket-proxy is on non-internal"* ]]
 }
 
-@test "status: one aligned table across stacks, ports deduped, image ids shortened, empty stacks shown" {
+# The tables are rendered by gum itself, so these tests need the real gum (CI has it).
+needs_real_gum() {
+  (PATH=${PATH#"$BATS_TEST_DIRNAME/bin:"}; command -v gum >/dev/null) || skip "no real gum for table rendering"
+}
+
+@test "status: one gum table across stacks, ports deduped, image ids shortened, hosts resolved, empty stacks shown" {
+  needs_real_gum
   run "$STACKS" status webapp homepage invalid
   [ "$status" -eq 0 ]
-  [ "$(grep -c '^STACK ' <<<"$output")" -eq 1 ]
-  grep -Eq '^STACK +SERVICE +IMAGE +STATUS +PORTS$' <<<"$output"
-  # IPv4 and IPv6 publishers of one port collapse to one entry; an exposed-only port is kept
-  grep -Eq '^webapp +app +ghcr.io/example/webapp:3.11.0 +Up 10 hours \(healthy\) +3000->3000/tcp$' <<<"$output"
-  grep -Eq '^webapp +postgres +postgres:18 +Up 13 hours \(healthy\) +5432/tcp$' <<<"$output"
-  # a bare image id is cut to sha256:<12 hex>
-  grep -Eq '^homepage +app +sha256:2a7a6ba54f9d +Up 11 hours +-$' <<<"$output"
+  [ "$(grep -c 'STACK ' <<<"$output")" -eq 1 ]
+  grep -Eq '^│ STACK +│ SERVICE +│ IMAGE +│ STATUS +│ PORTS +│ HOST +│$' <<<"$output"
+  # IPv4 and IPv6 publishers of one port collapse to one entry; an exposed-only port is kept;
+  # every router Host() is listed, and homepage.href is ignored when a router host exists
+  grep -Eq '^│ webapp +│ app +│ ghcr.io/example/webapp:3.11.0 +│ Up 10 hours \(healthy\) +│ 3000->3000/tcp +│ app.example.com, alt.example.com +│$' <<<"$output"
+  grep -Eq '^│ webapp +│ postgres +│ postgres:18 +│ Up 13 hours \(healthy\) +│ 5432/tcp +│ - +│$' <<<"$output"
+  # a bare image id is cut to sha256:<12 hex>; with no router, the homepage.href host is used
+  grep -Eq '^│ homepage +│ app +│ sha256:2a7a6ba54f9d +│ Up 11 hours +│ - +│ h.example.com +│$' <<<"$output"
   [[ "$output" != *"2a7a6ba54f9dd78e"* ]]
-  grep -Eq '^invalid +- +- +no containers +-$' <<<"$output"
-  # the STATUS column starts at the same offset on every line, across stacks
-  starts=$(grep -E ' (Up|no|STATUS)' <<<"$output" | awk '{ match($0, /(Up [0-9]|no containers|STATUS)/); print RSTART }' | sort -u | wc -l)
-  [ "$starts" -eq 1 ]
+  grep -Eq '^│ invalid +│ - +│ - +│ no containers +│ - +│ - +│$' <<<"$output"
 }
 
 @test "status: a failing docker compose ps is reported per stack and exits 1" {
@@ -288,6 +315,7 @@ nofinding() { ! finding "$@"; }
 }
 
 @test "summary: a multi-stack run ends with a 'summary:' block of 'stack: ok|failed' lines; a single stack has none" {
+  needs_real_gum
   run "$STACKS" up --no-lint webapp homepage
   [ "$status" -eq 0 ]
   [ "$(tail -n 3 <<<"$output")" = $'summary:\n  webapp: ok\n  homepage: ok' ]
@@ -304,6 +332,9 @@ nofinding() { ! finding "$@"; }
   [ "$(tail -n 3 <<<"$output")" = $'summary:\n  webapp: failed\n  homepage: failed' ]
   run "$STACKS" up webapp
   [[ "$output" != *"summary:"* ]]
+  # service targets keep their full name, so two services of one stack stay distinct
+  run "$STACKS" lint --only security,socket-proxy webapp/app insecure/literals insecure/direct
+  [ "$(tail -n 4 <<<"$output")" = $'summary:\n  webapp/app: ok\n  insecure/literals: failed\n  insecure/direct: failed' ]
 }
 
 @test "list: prints the stacks under the root, one per line, and exits 0" {

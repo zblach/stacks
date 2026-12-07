@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Tooling for developing and testing `stacks`: shellcheck, bats, yq (pinned), gum (pinned).
+# Tooling for developing and testing `stacks`: shellcheck, bats, yq, gum, freeze (the last three pinned).
 set -euo pipefail
 YQ_VERSION=4.54.3   # keep in step with mise.toml
-GUM_VERSION=0.16.2   # keep in step with mise.toml
+GUM_VERSION=2.0.2   # keep in step with mise.toml
+FREEZE_VERSION=0.2.2   # docs screenshots only (docs/screenshots.sh); keep in step with mise.dev.toml
 arch=$(dpkg --print-architecture)   # amd64 | arm64
 sudo apt-get update -qq
 sudo apt-get install -y -qq shellcheck bats
@@ -13,4 +14,8 @@ tmp=$(mktemp -d)
 curl -fsSL "https://github.com/charmbracelet/gum/releases/download/v${GUM_VERSION}/gum_${GUM_VERSION}_Linux_${gum_arch}.tar.gz" | tar -xz -C "$tmp"
 sudo install -m 755 "$(find "$tmp" -name gum -type f | head -n1)" /usr/local/bin/gum
 rm -rf "$tmp"
-yq --version && gum --version && bats --version
+tmp=$(mktemp -d)
+curl -fsSL "https://github.com/charmbracelet/freeze/releases/download/v${FREEZE_VERSION}/freeze_${FREEZE_VERSION}_Linux_${gum_arch}.tar.gz" | tar -xz -C "$tmp"
+sudo install -m 755 "$(find "$tmp" -name freeze -type f | head -n1)" /usr/local/bin/freeze
+rm -rf "$tmp"
+yq --version && gum --version && bats --version && freeze --version

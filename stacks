@@ -28,7 +28,7 @@
 #:   STACKS_ROOT      directory of stacks, one per subdirectory (default ~/custom_apps)
 #:   STACKS_RULES     rules directory (default: rules/ next to this script)
 #:   STACKS_WUD_URL   WUD base URL for update (or one line in ~/.config/stacks/wud-url)
-#:   NO_COLOR         disable colored lint output
+#:   NO_COLOR         disable color (gum honors it)
 #:   update reads the WUD auth header from ~/.config/stacks/wud-auth.
 # shellcheck disable=SC2329  # do_* functions are invoked dynamically as "do_$cmd"
 set -u
@@ -90,25 +90,11 @@ list_stacks() {
 
 # ---- tables -----------------------------------------------------------------
 
-# print_table HEADER...: TSV rows on stdin. One table for all rows, so columns line
-# up across stacks. On a terminal it is a gum table; piped (or NO_COLOR) it is plain
-# aligned columns, which stays greppable.
+# print_table HEADER...: TSV rows on stdin, rendered as one table by gum (so columns
+# line up across stacks). gum drops the styling when piped.
 print_table() {
-  local IFS='|'
-  local hdr="$*"   # joined with | (IFS is already set by the line above)
-  if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
-    { printf '%s\n' "${hdr//|/$'\t'}"; cat; } | gum table --print --separator $'\t'
-    return
-  fi
-  awk -F'\t' -v hdr="$hdr" '
-    function pad(s, w) { return sprintf("%-" w "s", s) }
-    function row(r,   i) {
-      for (i = 1; i <= n; i++) printf "%s", (i < n ? pad(c[r, i], w[i]) "  " : c[r, i])
-      printf "\n"
-    }
-    BEGIN { n = split(hdr, h, "|"); for (i = 1; i <= n; i++) { c[0, i] = h[i]; w[i] = length(h[i]) } }
-    { for (i = 1; i <= n; i++) { c[NR, i] = $i; if (length($i) > w[i]) w[i] = length($i) } }
-    END { for (r = 0; r <= NR; r++) row(r) }'
+  local IFS=$'\t'
+  { printf '%s\n' "$*"; cat; } | gum table --print --separator $'\t'
 }
 
 # ---- lint -------------------------------------------------------------------
@@ -160,8 +146,8 @@ lint_findings() {
 
 # Print one finding as "LEVEL stack/service:line rule message", colored on a tty.
 # The line is where the service key sits in the compose file; stack-level findings have none.
-print_finding() {
-  local line=$1 stack=$2 level rest rule svc msg loc ln file c='' z=''
+format_finding() {
+  local line=$1 stack=$2 level rest rule svc msg loc ln file
   level=${line%% *}; rest=${line#* }
   rule=${rest%% *}; rest=${rest#* }
   svc=${rest%%:*}; msg=${rest#*: }
@@ -170,15 +156,25 @@ print_finding() {
     ln=$(SVC=$svc yq '.services[strenv(SVC)] | key | line' "$file" 2>/dev/null) || ln=0
     [ "${ln:-0}" -gt 0 ] 2>/dev/null && loc=$loc:$ln
   fi
-  if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
-    z=$'\033[0m'
-    case $level in ERROR) c=$'\033[31m';; WARN) c=$'\033[33m';; *) c=$'\033[2m';; esac
-  fi
-  printf '%s%-5s %s %s %s%s\n' "$c" "$level" "$loc" "$rule" "$msg" "$z"
+  printf -v FINDING '%-5s %s %s %s' "$level" "$loc" "$rule" "$msg"
 }
 
+# print_group LEVEL LINE...: all lines of one level in a single gum call. (gum pads a
+# block to its widest line, so piped output keeps trailing spaces. Do not filter it:
+# piping gum's output makes it drop its colors.)
+print_group() {
+  local color=(--foreground 1)
+  case $1 in ERROR) color=(--foreground 1);; WARN) color=(--foreground 3);; *) color=(--faint);; esac
+  shift
+  [ $# -gt 0 ] || return 0
+  gum style "${color[@]}" "$@"
+}
+
+# Findings come out per stack grouped by severity, ERROR first, then WARN, then INFO
+# (each group in ruleset order), so there are at most three gum calls per stack.
 lint_report() {
   local want=${1:-} stack=${PWD##*/} raw line level rest svc e=0 w=0
+  local errs=() warns=() infos=()
   raw=$(lint_findings)
   while IFS= read -r line; do
     [ -n "$line" ] || continue
@@ -186,8 +182,12 @@ lint_report() {
     if [ -n "$want" ] && [ "$svc" != "$want" ] && [ "$svc" != "*" ]; then continue; fi
     case $level in ERROR) e=$((e + 1));; WARN) w=$((w + 1));; esac
     if [ "$level" = INFO ] && [ "$LINT_VERBOSE" != 1 ]; then continue; fi
-    print_finding "$line" "$stack"
+    format_finding "$line" "$stack"
+    case $level in ERROR) errs+=("$FINDING");; WARN) warns+=("$FINDING");; *) infos+=("$FINDING");; esac
   done <<<"$raw"
+  print_group ERROR ${errs[@]+"${errs[@]}"}
+  print_group WARN ${warns[@]+"${warns[@]}"}
+  print_group INFO ${infos[@]+"${infos[@]}"}
   echo "$stack: $e error(s), $w warning(s)"
   [ "$e" -eq 0 ]
 }
@@ -198,13 +198,14 @@ lint_gate() {
     echo "lint rules not found in $rules, skipping lint gate" >&2
     return 0
   fi
-  local stack=${PWD##*/} raw line n=0
+  local stack=${PWD##*/} raw line errs=()
   raw=$(lint_findings)
   while IFS= read -r line; do
-    case $line in ERROR\ *) print_finding "$line" "$stack" >&2; n=$((n + 1));; esac
+    case $line in ERROR\ *) format_finding "$line" "$stack"; errs+=("$FINDING");; esac
   done <<<"$raw"
-  [ "$n" -eq 0 ] && return 0
-  echo "$stack: $n lint error(s); fix them or pass --no-lint" >&2
+  [ ${#errs[@]} -gt 0 ] || return 0
+  print_group ERROR "${errs[@]}" >&2
+  echo "$stack: ${#errs[@]} lint error(s); fix them or pass --no-lint" >&2
   return 1
 }
 
@@ -303,19 +304,29 @@ complete_words() {
 
 # ---- actions ----------------------------------------------------------------
 
-# One TSV row per container: stack, service, image, status, ports. The loop at the
-# bottom collects these from every stack and prints a single table.
+# One TSV row per container: stack, service, image, status, ports, host. The loop at
+# the bottom collects these from every stack and prints a single table.
 # Reads `compose ps --format json` (one object per line, or an array on older
 # Compose). Ports come from the structured Publishers list, so the IPv4 and IPv6
 # bindings of one port collapse into one entry; bare image ids are shortened.
+# Host is the Traefik router Host() from the service's labels (else the homepage.href
+# host), read from `compose config` so ${VARS} are resolved; "-" when there is none.
 do_status() {
-  local stack=${PWD##*/} out err
+  local stack=${PWD##*/} out err hosts
   err=$(mktemp)
   out=$(docker compose ps -a --format json 2>"$err") || {
     echo "$stack: $(head -n 1 "$err")" >&2; rm -f "$err"; return 1; }
   rm -f "$err"
-  if [ -z "$out" ]; then printf '%s\t-\t-\tno containers\t-\n' "$stack"; return; fi
-  # shellcheck disable=SC2016  # the ${1} is yq's, not the shell's
+  if [ -z "$out" ]; then printf '%s\t-\t-\tno containers\t-\t-\n' "$stack"; return; fi
+  # shellcheck disable=SC2016  # the backticks and ${1} below are yq's, not the shell's
+  hosts=$(docker compose config --format json 2>/dev/null | yq -p=json -oy -N '
+    .services | to_entries | .[]
+    | (.value.labels // {}) as $l
+    | ([ $l | to_entries | .[] | select(.key | test("^traefik[.]http[.]routers[.][^.]+[.]rule$")) | .value
+         | select(test("Host[(][`][^`]+[`][)]")) | capture("Host[(][`](?<h>[^`]+)[`][)]"; "g") | .h ] | unique | join(", ")) as $rule
+    | ((($l | ."homepage.href") // "") | sub("^[a-z]+://"; "") | sub("[/:?#].*$"; "")) as $href
+    | .key + "\t" + (if $rule != "" then $rule else $href end)' 2>/dev/null || true)
+  # shellcheck disable=SC2016
   S=$stack yq -p=json -oy -N '
     ((select(kind == "seq") | .[]), (select(kind == "map")))
     | ((.Publishers // []) | map(
@@ -324,7 +335,10 @@ do_status() {
       ) | unique | join(", ")) as $ports
     | strenv(S) + "\t" + .Service + "\t"
       + (.Image | sub("^(sha256:[0-9a-f]{12})[0-9a-f]+$"; "${1}")) + "\t"
-      + .Status + "\t" + (if $ports == "" then "-" else $ports end)' <<<"$out"
+      + .Status + "\t" + (if $ports == "" then "-" else $ports end)' <<<"$out" |
+    awk -F'\t' -v OFS='\t' '
+      NR == FNR { if ($2 != "") h[$1] = $2; next }
+      { print $0, (($2 in h) ? h[$2] : "-") }' <(printf '%s\n' "$hosts") -
 }
 do_up()     { lint_gate || return 1; docker compose up -d; }
 do_down()   { docker compose down; }
@@ -416,30 +430,28 @@ rc=0
 rows=
 results=()
 for s in "${targets[@]}"; do
-  svc=
+  target=$s svc=
   case $s in */*) svc=${s#*/}; s=${s%%/*};; esac
   if [ -n "$svc" ] && [ "$cmd" != lint ]; then
-    echo "$s/$svc: service targets only work with lint" >&2; rc=1; results+=("$s: failed"); continue
+    echo "$s/$svc: service targets only work with lint" >&2; rc=1; results+=("$target: failed"); continue
   fi
   if [ "$cmd" = status ]; then
-    if out=$(cd "$root/$s" && do_status); then results+=("$s: ok"); else rc=1; results+=("$s: failed"); fi
+    if out=$(cd "$root/$s" && do_status); then results+=("$target: ok"); else rc=1; results+=("$target: failed"); fi
     [ -z "$out" ] || rows+=$out$'\n'
     continue
   fi
-  gum style --bold --foreground 212 "== $s"
-  if (cd "$root/$s" && export LINT_SERVICE="$svc" && "do_$cmd"); then results+=("$s: ok"); else rc=1; results+=("$s: failed"); fi
+  gum style --bold --foreground 212 "== $target"
+  if (cd "$root/$s" && export LINT_SERVICE="$svc" && "do_$cmd"); then results+=("$target: ok"); else rc=1; results+=("$target: failed"); fi
 done
-[ -z "$rows" ] || print_table STACK SERVICE IMAGE STATUS PORTS <<<"${rows%$'\n'}"
+[ -z "$rows" ] || print_table STACK SERVICE IMAGE STATUS PORTS HOST <<<"${rows%$'\n'}"
 
 # With several targets, close with a per-stack result block so a failure is not lost in the scrollback.
 if [ ${#results[@]} -gt 1 ]; then
-  g='' r='' z=''
-  if [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; then g=$'\033[32m' r=$'\033[31m' z=$'\033[0m'; fi
-  echo "summary:" >&2
+  gum style --bold "summary:" >&2
   for line in "${results[@]}"; do
     case $line in
-      *": ok") printf '  %s%s%s\n' "$g" "$line" "$z" >&2 ;;
-      *) printf '  %s%s%s\n' "$r" "$line" "$z" >&2 ;;
+      *": ok") gum style --foreground 2 "  $line" >&2 ;;
+      *) gum style --foreground 1 "  $line" >&2 ;;
     esac
   done
 fi

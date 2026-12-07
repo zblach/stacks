@@ -8,14 +8,15 @@ Bash CLI for the compose stacks in `~/custom_apps/<app>/compose.yaml`: `status`,
 stacks                 the script
 rules/*.yq             yq rulesets: normalize, unescape, sort-labels, wud, traefik, homepage, security, socket-proxy
 tests/                 bats suite, fixtures, gum/docker stubs
-.devcontainer/         dev environment (shellcheck, bats, yq and gum pinned)
+.devcontainer/         dev environment (shellcheck, bats, yq, gum and freeze pinned)
+docs/                  screenshots of the output, and the script that regenerates them
 ```
 
 ## Requirements
 
 - **bash 4+** (the script uses `mapfile`). macOS ships bash 3.2: `brew install bash` and make sure it comes first on `PATH`.
 - **[yq](https://github.com/mikefarah/yq) v4** (the Go one by mikefarah, not the Python `yq` of the same name). Developed against 4.54.3.
-- [gum](https://github.com/charmbracelet/gum), `curl`, and Docker with the Compose v2 plugin (`docker compose`).
+- [gum](https://github.com/charmbracelet/gum) (tested with 2.0.2), `curl`, and Docker with the Compose v2 plugin (`docker compose`).
 - GNU `sed` for `stacks update` (it edits image tags with `sed -i -E`; BSD/macOS sed will not work). Everything else is portable.
 
 ## Install
@@ -28,10 +29,10 @@ Releases are tarballs of `stacks` plus `rules/`, installed through [mise](https:
 [tools]
 yq = "4.54.3"
 gum = "latest"
-"github:zblach/stacks" = { version = "0.1.0", asset_pattern = "stacks-*.tar.gz" }
+"github:zblach/stacks" = { version = "latest", asset_pattern = "stacks-*.tar.gz" }
 ```
 
-Then `mise install`. The `asset_pattern` pins the one cross-platform tarball, since mise otherwise scores assets by OS and architecture names. The release assets carry build provenance attestations, which mise verifies. You still need bash 4+, `curl` and Docker with Compose v2 (see Requirements); mise does not provide them.
+Then `mise install`. `latest` follows the newest release; to pin, use a version from the [releases page](https://github.com/zblach/stacks/releases) instead, for example `version = "1.2.3"` (the tag without its `v`). The `asset_pattern` pins the one cross-platform tarball, since mise otherwise scores assets by OS and architecture names. The release assets carry build provenance attestations, which mise verifies. You still need bash 4+, `curl` and Docker with Compose v2 (see Requirements); mise does not provide them.
 
 ### From a clone
 
@@ -57,7 +58,7 @@ Stacks are expected at `~/custom_apps/<app>/compose.yaml` by default; override t
 stacks                                        # no arguments: pick an action with gum
 stacks list                                   # the stacks found under STACKS_ROOT, one per line
 stacks --help | --version
-stacks status [stack...|all]                  # one table: stack, service, image, status, ports
+stacks status [stack...|all]                  # one table: stack, service, image, status, ports, host
 stacks down|pull|prune [stack...|all]         # prune takes no stacks
 stacks lint [--only wud,traefik,homepage,security,socket-proxy] [-v] [stack[/service]...|all]
 stacks fmt [stack...]
@@ -65,10 +66,14 @@ stacks up|update [--no-lint] [stack...|all]   # gated on lint errors
 stacks completion bash
 ```
 
+![stacks status: one table across stacks](docs/status.svg)
+
+![stacks lint: errors first per stack, then a summary](docs/lint.svg)
+
 Without stack arguments, `lint` and `status` cover every stack; the other actions ask you to pick stacks with `gum`. `update` only offers stacks that WUD reports an update for.
 
-- `--version` prints `stacks <version>`. Releases carry the tag (stamped into the script by the release workflow); a clone reports `git describe`, or `dev` outside a git checkout. `--help` works without any of the requirements installed. Unknown actions and options exit 2. `NO_COLOR` turns off colored lint output.
-- `status` reads `docker compose ps --format json` from every stack and prints one table, so columns line up across stacks. On a terminal it is a `gum table`; piped, or with `NO_COLOR` set, it is plain aligned columns that stay greppable. The `update` summary uses the same renderer. `down`, `pull`, `up` and `prune` stream Docker's own progress output. A run over several stacks ends with a `summary:` block on stderr, one `stack: ok` or `stack: failed` line per stack in the order run (colored on a terminal); the exit code is 1 if any stack failed.
+- `--version` prints `stacks <version>`. Releases carry the tag (stamped into the script by the release workflow); a clone reports `git describe`, or `dev` outside a git checkout. `--help` works without any of the requirements installed. Unknown actions and options exit 2. Everything user-facing (tables, lint findings, the summary block) is rendered by gum, which handles terminal detection and honors `NO_COLOR`.
+- `status` reads `docker compose ps --format json` from every stack and prints one table (`STACK SERVICE IMAGE STATUS PORTS HOST`), so columns line up across stacks. HOST is the service's Traefik router `Host()` (every host if there are several), falling back to the host of `homepage.href`, read from `docker compose config` so `${VARS}` from `.env` are resolved; `-` when there is none. The table is rendered by `gum table` (piped, gum drops the styling). The `update` summary uses the same renderer. `down`, `pull`, `up` and `prune` stream Docker's own progress output. A run over several stacks ends with a `summary:` block on stderr, one `stack: ok` or `stack: failed` line per stack in the order run (colored on a terminal); the exit code is 1 if any stack failed.
 - Output lines: `LEVEL stack/service:line rule message`, where line is the service key in the compose file (stack-level findings have no line). Errors exit 1; warnings and `-v` info do not.
 - Tiers per stack: (1) `yq` parse, (2) rules on the normalized view (list labels to map, `$$` to `$`), (3) `docker compose config --quiet`. Tier 3 prints nothing on success, so resolved secrets never reach output, and it only runs when `--only` is not given.
 - Homepage rules read `homepage/config/docker.yaml` and `settings.yaml` under the stacks root for valid servers and groups; if absent they skip with INFO.
@@ -152,7 +157,7 @@ Running the tests needs [bats-core](https://github.com/bats-core/bats-core), and
 
 ```
 bats tests/lint.bats
-shellcheck stacks
+shellcheck stacks docs/screenshots.sh
 ```
 
 One test uses the real `docker compose` and skips if absent. Rules are yq 4.54.3 expressions, and each rule is a list of `{c, m}` pairs. Read the pitfalls first (all hit for real):
@@ -164,7 +169,9 @@ One test uses the real `docker compose` and skips if absent. Rules are yq 4.54.3
 - `a | (b), (c)` runs `c` on the outer context; wrap as `a | ((b), (c))`.
 - `test` is Go RE2; WUD uses JavaScript regex. A regex RE2 cannot compile crashes that rule, reported as `ERROR lint/rule-crashed`.
 
-Releases: push a tag such as `v0.1.0`. [release.yml](.github/workflows/release.yml) stamps the version into the script (`VERSION=dev` becomes the tag), builds `stacks-<version>.tar.gz` (`stacks`, `rules/`, `LICENSE`, `README.md`), attests it and publishes the release. Tool versions are pinned in `mise.toml`, `mise.dev.toml` and `.devcontainer/post-create.sh`; keep them in step.
+Screenshots: the images in `docs/` are real output, captured with [freeze](https://github.com/charmbracelet/freeze) from the test fixtures and the stub docker (nothing from a real setup). The devcontainer installs freeze (pinned); regenerate them after changing the output with `bash docs/screenshots.sh`.
+
+Releases: push a tag such as `vX.Y.Z`. [release.yml](.github/workflows/release.yml) stamps the version into the script (`VERSION=dev` becomes the tag), builds `stacks-<version>.tar.gz` (`stacks`, `rules/`, `LICENSE`, `README.md`), attests it and publishes the release. Tool versions are pinned in `mise.toml`, `mise.dev.toml` and `.devcontainer/post-create.sh`; keep them in step (freeze is dev-only and not needed to use or release `stacks`).
 
 New ruleset: add `rules/<name>.yq`, then add the name to `rulesets=` and the default list in the `lint_findings` function in `stacks`, plus a fixture, a bats test and a section in the Rules reference above.
 
@@ -178,7 +185,7 @@ New ruleset: add `rules/<name>.yq`, then add the name to `rulesets=` and the def
 
 ## Acknowledgements
 
-`stacks` is glue around other people's work and bundles none of it: [yq](https://github.com/mikefarah/yq), [gum](https://github.com/charmbracelet/gum), [Docker Compose](https://github.com/docker/compose), [bats-core](https://github.com/bats-core/bats-core) and [ShellCheck](https://www.shellcheck.net/) for development. The rulesets target conventions of [What's up Docker](https://github.com/getwud/wud), [Traefik](https://traefik.io/), [Homepage](https://gethomepage.dev/) and [docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy). All are the property of their respective authors and licensed under their own terms.
+`stacks` is glue around other people's work and bundles none of it: [yq](https://github.com/mikefarah/yq), [gum](https://github.com/charmbracelet/gum), [Docker Compose](https://github.com/docker/compose), [bats-core](https://github.com/bats-core/bats-core), [ShellCheck](https://www.shellcheck.net/) and [freeze](https://github.com/charmbracelet/freeze) (for the screenshots) for development. The rulesets target conventions of [What's up Docker](https://github.com/getwud/wud), [Traefik](https://traefik.io/), [Homepage](https://gethomepage.dev/) and [docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy). All are the property of their respective authors and licensed under their own terms.
 
 ## License
 
