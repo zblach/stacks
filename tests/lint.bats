@@ -448,3 +448,211 @@ barepath() {
   run "$STACKS" lint invalid
   [[ "$output" == *"ERROR invalid/* yaml/parse "* ]]
 }
+
+# ---- new / edit ----------------------------------------------------------------
+
+# editor NAME BODY: an executable $EDITOR that runs BODY with the file as $1
+editor() {
+  printf '#!/usr/bin/env bash\n%s\n' "$2" >"$BATS_TEST_TMPDIR/$1"
+  chmod +x "$BATS_TEST_TMPDIR/$1"
+  export EDITOR="$BATS_TEST_TMPDIR/$1"
+  unset VISUAL
+}
+
+@test "new: creates compose.yaml, .env (600) and data/, and the template lints clean" {
+  run "$STACKS" new fresh-app
+  [ "$status" -eq 0 ]
+  d=$STACKS_ROOT/fresh-app
+  [ -f "$d/compose.yaml" ] && [ -d "$d/data" ] && [ -f "$d/.env" ]
+  [ "$(stat -c %a "$d/.env" 2>/dev/null || stat -f %Lp "$d/.env")" = 600 ]
+  grep -q '^name: fresh-app$' "$d/compose.yaml"
+  grep -q 'container_name: fresh-app-app' "$d/compose.yaml"
+  run "$STACKS" lint fresh-app
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"fresh-app: 0 error(s), 0 warning(s)"* ]]
+  run "$STACKS" list
+  [[ "$output" == *"fresh-app"* ]]
+}
+
+@test "new: refuses a name that exists and leaves it alone" {
+  echo keep >"$STACKS_ROOT/webapp/marker"
+  run "$STACKS" new webapp
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"already exists"* ]]
+  [ "$(cat "$STACKS_ROOT/webapp/marker")" = keep ]
+  mkdir "$STACKS_ROOT/plain"
+  run "$STACKS" new plain
+  [ "$status" -eq 1 ]
+  [ ! -e "$STACKS_ROOT/plain/compose.yaml" ]
+}
+
+@test "new: bad names and options exit 2 and create nothing" {
+  for n in Upper a/b ../x -x .hidden all 'two words' ''; do
+    run "$STACKS" new "$n"
+    [ "$status" -eq 2 ] || { echo "accepted: '$n'"; return 1; }
+  done
+  run "$STACKS" new
+  [ "$status" -eq 2 ]
+  run "$STACKS" new one two
+  [ "$status" -eq 2 ]
+  [ "$(ls "$STACKS_ROOT" | wc -l)" -eq 5 ]
+}
+
+@test "new: a missing STACKS_ROOT is an error, not created" {
+  STACKS_ROOT="$BATS_TEST_TMPDIR/nope" run "$STACKS" new x
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"does not exist"* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/nope" ]
+}
+
+@test "edit: no change leaves the file and lints nothing" {
+  editor ed.sh ':'
+  before=$(cat "$STACKS_ROOT/webapp/compose.yaml")
+  run "$STACKS" edit webapp
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no changes"* ]]
+  [ "$(cat "$STACKS_ROOT/webapp/compose.yaml")" = "$before" ]
+  [ ! -e "$STACKS_ROOT/webapp/.compose.edit.yaml" ]
+}
+
+@test "edit: a clean change is saved, in place, with the original mode" {
+  editor ed.sh 'printf "# edited\n" >>"$1"'
+  chmod 640 "$STACKS_ROOT/webapp/compose.yaml"
+  run "$STACKS" edit webapp
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"saved compose.yaml"* ]]
+  [ "$(tail -1 "$STACKS_ROOT/webapp/compose.yaml")" = "# edited" ]
+  [ "$(stat -c %a "$STACKS_ROOT/webapp/compose.yaml" 2>/dev/null || stat -f %Lp "$STACKS_ROOT/webapp/compose.yaml")" = 640 ]
+  [ ! -e "$STACKS_ROOT/webapp/.compose.edit.yaml" ]
+}
+
+@test "edit: lint errors then discard leaves the original untouched" {
+  editor ed.sh 'cp "'"$STACKS_ROOT"'/invalid/compose.yaml" "$1"'
+  before=$(cat "$STACKS_ROOT/webapp/compose.yaml")
+  GUM_CHOOSE=discard run "$STACKS" edit webapp
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"ERROR"* && "$output" == *"discarded"* ]]
+  [ "$(cat "$STACKS_ROOT/webapp/compose.yaml")" = "$before" ]
+  [ ! -e "$STACKS_ROOT/webapp/.compose.edit.yaml" ]
+}
+
+@test "edit: no answer from gum (ctrl-c, no tty) counts as discard" {
+  editor ed.sh 'cp "'"$STACKS_ROOT"'/invalid/compose.yaml" "$1"'
+  before=$(cat "$STACKS_ROOT/webapp/compose.yaml")
+  run "$STACKS" edit webapp
+  [ "$status" -eq 1 ]
+  [ "$(cat "$STACKS_ROOT/webapp/compose.yaml")" = "$before" ]
+}
+
+@test "edit: lint errors then 'save anyway' writes the file" {
+  editor ed.sh 'cp "'"$STACKS_ROOT"'/invalid/compose.yaml" "$1"'
+  want=$(cat "$STACKS_ROOT/invalid/compose.yaml")
+  GUM_CHOOSE="save anyway" run "$STACKS" edit webapp
+  [ "$status" -eq 0 ]
+  [ "$(cat "$STACKS_ROOT/webapp/compose.yaml")" = "$want" ]
+}
+
+@test "edit: 'edit again' reopens the same copy, and a fixed file is then saved" {
+  editor ed.sh 'n=$(cat "'"$BATS_TEST_TMPDIR"'/n" 2>/dev/null || echo 0); echo $((n+1)) >"'"$BATS_TEST_TMPDIR"'/n"
+if [ "$n" = 0 ]; then printf "services: [broken\n" >"$1"; else cp "'"$STACKS_ROOT"'/webapp/compose.yaml" "$1"; printf "# second pass\n" >>"$1"; fi'
+  GUM_CHOOSE="edit again" run "$STACKS" edit webapp
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/n")" = 2 ]
+  [ "$(tail -1 "$STACKS_ROOT/webapp/compose.yaml")" = "# second pass" ]
+}
+
+@test "edit: warnings alone do not block the save" {
+  "$STACKS" new warnme >/dev/null
+  editor ed.sh 'grep -v cap_drop "$1" >"'"$BATS_TEST_TMPDIR"'/w" && cat "'"$BATS_TEST_TMPDIR"'/w" >"$1"'
+  run "$STACKS" edit warnme
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"WARN"*"security/no-cap-drop"* ]]
+  [[ "$output" == *"saved compose.yaml"* ]]
+  ! grep -q cap_drop "$STACKS_ROOT/warnme/compose.yaml"
+}
+
+@test "edit: errors are reported against the edited file's lines" {
+  editor ed.sh 'cp "'"$STACKS_ROOT"'/insecure/compose.yaml" "$1"'
+  GUM_CHOOSE=discard run "$STACKS" edit webapp
+  want=$(grep -n '^  direct:' "$STACKS_ROOT/insecure/compose.yaml" | cut -d: -f1)
+  [[ "$output" == *"webapp/direct:$want"* ]]
+}
+
+@test "edit: a failing editor aborts and changes nothing" {
+  editor ed.sh 'printf "junk\n" >"$1"; exit 3'
+  before=$(cat "$STACKS_ROOT/webapp/compose.yaml")
+  run "$STACKS" edit webapp
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"editor failed"* ]]
+  [ "$(cat "$STACKS_ROOT/webapp/compose.yaml")" = "$before" ]
+  [ ! -e "$STACKS_ROOT/webapp/.compose.edit.yaml" ]
+}
+
+@test "edit: VISUAL wins over EDITOR, and the editor may carry arguments" {
+  editor ed.sh 'printf "# from EDITOR\n" >>"$2"'
+  printf '#!/usr/bin/env bash\nprintf "# from VISUAL $1\\n" >>"$2"\n' >"$BATS_TEST_TMPDIR/vis.sh"
+  chmod +x "$BATS_TEST_TMPDIR/vis.sh"
+  VISUAL="$BATS_TEST_TMPDIR/vis.sh -w" run "$STACKS" edit webapp
+  [ "$status" -eq 0 ]
+  [ "$(tail -1 "$STACKS_ROOT/webapp/compose.yaml")" = "# from VISUAL -w" ]
+}
+
+@test "edit: a leftover copy blocks a second edit" {
+  editor ed.sh 'printf "# x\n" >>"$1"'
+  : >"$STACKS_ROOT/webapp/.compose.edit.yaml"
+  run "$STACKS" edit webapp
+  [ "$status" -eq 1 ]
+  [[ "$output" == *".compose.edit.yaml exists"* ]]
+  [ -e "$STACKS_ROOT/webapp/.compose.edit.yaml" ]
+  [ "$(tail -1 "$STACKS_ROOT/webapp/compose.yaml")" != "# x" ]
+}
+
+@test "edit: a compose file changed on disk meanwhile is not overwritten" {
+  editor ed.sh 'printf "# mine\n" >>"$1"; printf "# theirs\n" >>"'"$STACKS_ROOT"'/webapp/compose.yaml"'
+  run "$STACKS" edit webapp
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"compose.yaml.edited"* ]]
+  [ "$(tail -1 "$STACKS_ROOT/webapp/compose.yaml")" = "# theirs" ]
+  [ "$(tail -1 "$STACKS_ROOT/webapp/compose.yaml.edited")" = "# mine" ]
+  [ ! -e "$STACKS_ROOT/webapp/.compose.edit.yaml" ]
+}
+
+@test "edit: unknown stack, no compose file, bad arguments" {
+  editor ed.sh ':'
+  run "$STACKS" edit nope
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no stack named nope"* ]]
+  mkdir "$STACKS_ROOT/empty"
+  run "$STACKS" edit empty
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no compose file"* ]]
+  run "$STACKS" edit
+  [ "$status" -eq 2 ]
+  run "$STACKS" edit ../webapp
+  [ "$status" -eq 2 ]
+  run "$STACKS" edit -x
+  [ "$status" -eq 2 ]
+}
+
+@test "edit: works for docker-compose.yml and keeps that name" {
+  mv "$STACKS_ROOT/webapp/compose.yaml" "$STACKS_ROOT/webapp/docker-compose.yml"
+  editor ed.sh 'printf "# x\n" >>"$1"'
+  run "$STACKS" edit webapp
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"saved docker-compose.yml"* ]]
+  [ ! -e "$STACKS_ROOT/webapp/compose.yaml" ]
+}
+
+@test "new/edit: completion offers the actions; edit completes stacks but not 'all'" {
+  run "$STACKS" __complete ""
+  [[ "$output" == *"new"* && "$output" == *"edit"* ]]
+  run "$STACKS" __complete edit ""
+  [[ "$output" == *"webapp"* && "$output" != *"all"* ]]
+  run "$STACKS" __complete new ""
+  [ -z "$output" ]
+}
+
+@test "new/edit: appear in --help" {
+  run "$STACKS" --help
+  [[ "$output" == *"new <name>"* && "$output" == *"edit <name>"* && "$output" == *"VISUAL"* ]]
+}

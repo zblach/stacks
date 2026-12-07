@@ -9,6 +9,10 @@
 #:                               first); gated on lint errors
 #:   prune                       docker image prune
 #:   list                        print the stacks found under STACKS_ROOT, one per line
+#:   new <name>                  create a stack: STACKS_ROOT/<name>/ with a compose.yaml
+#:                               template, an empty .env and a data/ directory
+#:   edit <name>                 edit a stack's compose file in $VISUAL / $EDITOR (else vi),
+#:                               lint it before saving (like visudo)
 #:   lint                        check stacks against the rulesets
 #:   fmt                         normalize and sort compose labels (asks first)
 #:   completion bash             print the bash completion script
@@ -28,6 +32,7 @@
 #:   STACKS_ROOT      directory of stacks, one per subdirectory (default ~/custom_apps)
 #:   STACKS_RULES     rules directory (default: rules/ next to this script)
 #:   STACKS_WUD_URL   WUD base URL for update (or one line in ~/.config/stacks/wud-url)
+#:   VISUAL, EDITOR   editor for edit (VISUAL first, then EDITOR, then vi)
 #:   NO_COLOR         disable color (gum honors it)
 #:   update reads the WUD auth header from ~/.config/stacks/wud-auth.
 # shellcheck disable=SC2329  # do_* functions are invoked dynamically as "do_$cmd"
@@ -70,6 +75,7 @@ rulesets=(wud traefik homepage security socket-proxy)
 NOLINT=0
 LINT_ONLY=
 LINT_VERBOSE=0
+LINT_FILE=   # lint this file instead of the stack's compose file (set by edit)
 
 compose_file() {
   local f
@@ -113,7 +119,7 @@ hp_env() {
 
 lint_findings() {
   local stack=${PWD##*/} file out norm rs sel=()
-  file=$(compose_file) || { echo "ERROR yaml/missing *: no compose file in $stack"; return; }
+  file=${LINT_FILE:-$(compose_file)} || { echo "ERROR yaml/missing *: no compose file in $stack"; return; }
   out=$(yq -e '.' "$file" 2>&1 >/dev/null) || {
     echo "ERROR yaml/parse *: ${out%%$'\n'*}"; return; }
   yq -e '.services | kind == "map"' "$file" >/dev/null 2>&1 || {
@@ -152,7 +158,7 @@ format_finding() {
   rule=${rest%% *}; rest=${rest#* }
   svc=${rest%%:*}; msg=${rest#*: }
   loc=$stack/$svc
-  if [ "$svc" != '*' ] && file=$(compose_file 2>/dev/null); then
+  if [ "$svc" != '*' ] && file=${LINT_FILE:-$(compose_file 2>/dev/null)}; then
     ln=$(SVC=$svc yq '.services[strenv(SVC)] | key | line' "$file" 2>/dev/null) || ln=0
     [ "${ln:-0}" -gt 0 ] 2>/dev/null && loc=$loc:$ln
   fi
@@ -257,6 +263,85 @@ do_fmt() {
   printf '%s\n' "$new" >"$file"
 }
 
+# ---- new / edit -------------------------------------------------------------
+
+# Template for `stacks new`; @NAME@ becomes the stack name. It lints clean.
+new_template() {
+  sed "s/@NAME@/$1/g" <<'EOF'
+name: @NAME@
+
+services:
+  app:
+    container_name: @NAME@-app
+    image: ghcr.io/example/@NAME@:1.0.0   # TODO: the real image, with a pinned tag
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    volumes:
+      - ./data:/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    labels:
+      - wud.watch=true
+      - wud.tag.include=^1\.\d+\.\d+$$
+EOF
+}
+
+do_new() {
+  local name=${1:-} dir
+  case $name in -*) echo "unknown option: $name (try: stacks --help)" >&2; return 2;; esac
+  [ $# -eq 1 ] || { echo "usage: stacks new <name>" >&2; return 2; }
+  [[ $name =~ ^[a-z0-9][a-z0-9_-]*$ ]] && [ "$name" != all ] || {
+    echo "invalid stack name: $name (lowercase letters, digits, - and _; not 'all')" >&2; return 2; }
+  [ -d "$root" ] || { echo "$root does not exist: create it, or set STACKS_ROOT" >&2; return 1; }
+  dir=$root/$name
+  [ ! -e "$dir" ] || { echo "$name already exists in $root" >&2; return 1; }
+  mkdir "$dir" || return 1
+  { new_template "$name" >"$dir/compose.yaml" && : >"$dir/.env" && chmod 600 "$dir/.env" && mkdir "$dir/data"; } || {
+    rm -rf -- "$dir"; echo "could not create $dir" >&2; return 1; }
+  echo "created $dir: compose.yaml, .env, data/"
+  echo "next: stacks edit $name"
+}
+
+# Edit a copy of the compose file next to the original (so relative paths and .env
+# resolve for the lint) and only move it into place when it lints clean, or when you say so.
+# The copy's fixed name doubles as a lock, as with visudo.
+do_edit() {
+  local name=${1:-} dir file tmp=.compose.edit.yaml orig choice ed=()
+  case $name in -*) echo "unknown option: $name (try: stacks --help)" >&2; return 2;; esac
+  [ $# -eq 1 ] || { echo "usage: stacks edit <name>" >&2; return 2; }
+  case $name in */* | .* | "") echo "invalid stack name: $name" >&2; return 2;; esac
+  dir=$root/$name
+  [ -d "$dir" ] || { echo "no stack named $name in $root (stacks new $name creates one)" >&2; return 1; }
+  cd "$dir" || return 1
+  file=$(compose_file) || { echo "$name: no compose file" >&2; return 1; }
+  ( set -C; : >"$tmp" ) 2>/dev/null || {
+    echo "$name: $dir/$tmp exists; another edit is running, or remove it if one died" >&2; return 1; }
+  # shellcheck disable=SC2064  # expanded now on purpose: locals are gone when EXIT fires
+  trap "rm -f -- $(printf %q "$dir/$tmp")" EXIT
+  trap 'exit 1' INT TERM HUP
+  cp -p "$file" "$tmp" || return 1
+  orig=$(cat "$file"; printf x)
+  read -ra ed <<<"${VISUAL:-${EDITOR:-vi}}"
+  while :; do
+    "${ed[@]}" "$tmp" || { echo "editor failed; $file unchanged" >&2; return 1; }
+    cmp -s "$file" "$tmp" && { echo "$name: no changes"; return 0; }
+    LINT_FILE=$tmp lint_report && break
+    choice=$(gum choose --header "$name: lint errors" "edit again" "save anyway" "discard") || choice=discard
+    case $choice in
+      "edit again") ;;
+      "save anyway") break ;;
+      *) echo "discarded; $file unchanged" >&2; return 1 ;;
+    esac
+  done
+  [ "$orig" = "$(cat "$file"; printf x)" ] || {
+    mv -f "$tmp" "$file.edited"
+    echo "$file changed while you were editing; your version is in $file.edited" >&2; return 1; }
+  touch "$tmp" && mv -f "$tmp" "$file" && echo "saved $file"
+}
+
 # ---- completion -------------------------------------------------------------
 
 completion_script() {
@@ -277,14 +362,14 @@ complete_words() {
   [ "$n" -ge 1 ] || return 0
   cur=${!n}
   if [ "$n" -eq 1 ]; then
-    if [[ $cur == -* ]]; then printf '%s\n' --help --version; else printf '%s\n' "${actions[@]}" completion list; fi
+    if [[ $cur == -* ]]; then printf '%s\n' --help --version; else printf '%s\n' "${actions[@]}" completion list new edit; fi
     return
   fi
   cmd=$1
   prev=${*:n-1:1}
   case $cmd in
     completion) echo bash; return;;
-    prune | list) return;;
+    prune | list | new) return;;
   esac
   if [ "$prev" = --only ]; then printf '%s\n' "${rulesets[@]}"; return; fi
   if [[ $cur == -* ]]; then
@@ -299,7 +384,7 @@ complete_words() {
     return
   fi
   list_stacks
-  echo all
+  [ "$cmd" = edit ] || echo all
 }
 
 # ---- actions ----------------------------------------------------------------
@@ -366,6 +451,8 @@ case $cmd in
     found=$(list_stacks)
     [ -n "$found" ] || { echo "no stacks found in $root" >&2; exit 1; }
     echo "$found"; exit ;;
+  new) do_new "$@"; exit ;;
+  edit) do_edit "$@"; exit ;;
   completion) completion_script "${1:-bash}"; exit ;;
   __complete) complete_words "$@"; exit ;;
 esac

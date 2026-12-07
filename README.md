@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/zblach/stacks/actions/workflows/ci.yml/badge.svg)](https://github.com/zblach/stacks/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Bash CLI for the compose stacks in `~/custom_apps/<app>/compose.yaml`: `status`, `up`, `down`, `pull`, `update`, `prune`, plus `lint`, `fmt` and tab completion.
+Bash CLI for the compose stacks in `~/custom_apps/<app>/compose.yaml`: `status`, `up`, `down`, `pull`, `update`, `prune`, plus `new`, `edit`, `lint`, `fmt` and tab completion.
 
 <img src="docs/status.png" alt="stacks status: one table across stacks" width="900">
 
@@ -61,6 +61,8 @@ Stacks are expected at `~/custom_apps/<app>/compose.yaml` by default; override t
 ```
 stacks                                        # no arguments: pick an action with gum
 stacks list                                   # the stacks found under STACKS_ROOT, one per line
+stacks new <name>                             # create a stack from a template
+stacks edit <name>                            # edit its compose file, linted before it is saved
 stacks --help | --version
 stacks status [stack...|all]                  # one table: stack, service, image, status, ports, host
 stacks down|pull|prune [stack...|all]         # prune takes no stacks
@@ -72,6 +74,8 @@ stacks completion bash
 
 Without stack arguments, `lint` and `status` cover every stack; the other actions ask you to pick stacks with `gum`. `update` only offers stacks that WUD reports an update for.
 
+- `new <name>` creates `<STACKS_ROOT>/<name>/` with a `compose.yaml` template (one hardened service that lints clean, with its image and tag to fill in), an empty `.env` (mode 600) and a `data/` directory. The name is lowercase letters, digits, `-` and `_` (what Compose accepts for a project name; `all` is reserved). It refuses a name that already exists, and creates nothing outside the new directory; `STACKS_ROOT` itself must exist.
+- `edit <name>` works the way `visudo` does. It opens a copy of the stack's compose file, `.compose.edit.yaml` next to the original, in `$VISUAL`, else `$EDITOR`, else `vi` (arguments in the variable are fine, such as `code -w`). When you quit it lints the copy, with the same rules and the same Docker resolve as `stacks lint` (relative paths and `.env` resolve because the copy sits in the stack directory). Warnings are shown and the save goes ahead. On errors you get `edit again` (same copy, your changes kept), `save anyway` or `discard`. No changes means no lint and no write. The copy's name is a lock: a second `edit` of the same stack refuses while it exists, and it is removed on every exit, including Ctrl-C. If the original changed on disk while you edited, it is not overwritten; your version is left as `<file>.edited`.
 - `--version` prints `stacks <version>`. Releases carry the tag (stamped into the script by the release workflow); a clone reports `git describe`, or `dev` outside a git checkout. `--help` works without any of the requirements installed. Unknown actions and options exit 2. Everything user-facing (tables, lint findings, the summary block) is rendered by gum, which handles terminal detection and honors `NO_COLOR`.
 - `status` reads `docker compose ps --format json` from every stack and prints one table (`STACK SERVICE IMAGE STATUS PORTS HOST`), so columns line up across stacks. HOST is the service's Traefik router `Host()` (every host if there are several), falling back to the host of `homepage.href`, read from `docker compose config` so `${VARS}` from `.env` are resolved; `-` when there is none. The table is rendered by `gum table` (piped, gum drops the styling). The `update` summary uses the same renderer. `down`, `pull`, `up` and `prune` stream Docker's own progress output. A run over several stacks ends with a `summary:` block on stderr, one `stack: ok` or `stack: failed` line per stack in the order run (colored on a terminal); the exit code is 1 if any stack failed.
 - Output lines: `LEVEL stack/service:line rule message`, where line is the service key in the compose file (stack-level findings have no line). Errors exit 1; warnings and `-v` info do not.
@@ -181,6 +185,7 @@ New ruleset: add `rules/<name>.yq`, then add the name to `rulesets=` and the def
 - `fmt` re-inserts blank lines only between top-level keys and services.
 - Label comments block `fmt` for that stack, by design.
 - Not tested: interactive `gum`, `update` against a live WUD, completion in a live shell (the function is tested by driving `COMP_WORDS`).
+- `edit` replaces the compose file with a rename, so a symlinked compose file becomes a regular file. Only the compose file is edited, not `.env` or included files.
 - If you decline "Apply?" in `update`, the sed-edited compose files stay modified.
 
 ## Acknowledgements
