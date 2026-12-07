@@ -20,6 +20,21 @@ tests/                 bats suite, fixtures, gum/docker stubs
 
 ## Install
 
+### With mise
+
+Releases are tarballs of `stacks` plus `rules/`, installed through [mise](https://mise.jdx.dev/)'s `github:` backend. List the tools together in your `mise.toml` (mise's `depends` only orders installs, it does not pull in yq or gum for you):
+
+```toml
+[tools]
+yq = "4.54.3"
+gum = "latest"
+"github:zblach/stacks" = { version = "0.1.0", asset_pattern = "stacks-*.tar.gz" }
+```
+
+Then `mise install`. The `asset_pattern` pins the one cross-platform tarball, since mise otherwise scores assets by OS and architecture names. The release assets carry build provenance attestations, which mise verifies. You still need bash 4+, `curl` and Docker with Compose v2 (see Requirements); mise does not provide them.
+
+### From a clone
+
 1. Clone the repo somewhere permanent:
    ```
    git clone https://github.com/zblach/stacks.git ~/src/stacks
@@ -28,6 +43,9 @@ tests/                 bats suite, fixtures, gum/docker stubs
    ```
    ln -s ~/src/stacks/stacks ~/.local/bin/stacks
    ```
+
+### Either way
+
 3. Optional, bash completion: add `source <(stacks completion bash)` to `~/.bashrc`.
 4. Optional, for `update` only: tell it where your [What's up Docker](https://github.com/getwud/wud) (WUD) instance is, outside the repo. Set `STACKS_WUD_URL`, or put the URL on one line in `~/.config/stacks/wud-url`. If WUD needs an auth header, put it in `~/.config/stacks/wud-auth` as a `Header: value` line (mode 600).
 
@@ -95,6 +113,7 @@ Besides the rulesets, the engine reports `yaml/missing`, `yaml/parse`, `compose/
 | `homepage/no-container` | WARN | `homepage.server` without `homepage.container` (no status shown) |
 | `homepage/group-unknown` | WARN | `homepage.group` is not in the `settings.yaml` layout |
 | `homepage/href-host` | WARN | `homepage.href` host differs from the Traefik `Host()` |
+| `homepage/sitemonitor-external` | WARN | `homepage.siteMonitor` probes the service's own public Traefik `Host()`; use the internal `http://<container_name>:<port>` instead (`homepage.href` stays public) |
 | `homepage/config-unavailable` | INFO | Homepage config files not found, server and group checks skipped |
 | `homepage/no-entry` | INFO | no `homepage.*` labels |
 
@@ -124,7 +143,7 @@ Besides the rulesets, the engine reports `yaml/missing`, `yaml/parse`, `compose/
 
 ## Develop
 
-Running the tests needs [bats-core](https://github.com/bats-core/bats-core), and linting the script needs [ShellCheck](https://www.shellcheck.net/). The devcontainer installs both, plus pinned yq and gum, so use it. To work outside it, install bats and ShellCheck yourself (`brew install bats-core shellcheck`, or `apt-get install bats shellcheck`) alongside the requirements above. The suite stubs `gum` and `docker`, so it needs neither a Docker daemon nor a real gum. Then:
+Running the tests needs [bats-core](https://github.com/bats-core/bats-core), and linting the script needs [ShellCheck](https://www.shellcheck.net/). The devcontainer installs both, plus pinned yq and gum, so use it. To work outside it, run `MISE_ENV=dev mise install` in a clone (runtime tools are pinned in `mise.toml`, bats and ShellCheck in `mise.dev.toml`), or install bats and ShellCheck yourself (`brew install bats-core shellcheck`, or `apt-get install bats shellcheck`) alongside the requirements above. The suite stubs `gum` and `docker`, so it needs neither a Docker daemon nor a real gum. Then:
 
 ```
 bats tests/lint.bats
@@ -139,6 +158,8 @@ One test uses the real `docker compose` and skips if absent. Rules are yq 4.54.3
 - Avoid `\(` in strings (interpolation); use `[(]`.
 - `a | (b), (c)` runs `c` on the outer context; wrap as `a | ((b), (c))`.
 - `test` is Go RE2; WUD uses JavaScript regex. A regex RE2 cannot compile crashes that rule, reported as `ERROR lint/rule-crashed`.
+
+Releases: push a tag such as `v0.1.0`. [release.yml](.github/workflows/release.yml) builds `stacks-<version>.tar.gz` (`stacks`, `rules/`, `LICENSE`, `README.md`), attests it and publishes the release. Tool versions are pinned in `mise.toml`, `mise.dev.toml` and `.devcontainer/post-create.sh`; keep them in step.
 
 New ruleset: add `rules/<name>.yq`, then add the name to `rulesets=` and the default list in the `lint_findings` function in `stacks`, plus a fixture, a bats test and a section in the Rules reference above.
 

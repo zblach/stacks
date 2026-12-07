@@ -34,7 +34,7 @@ services:
       - homepage.icon=mdi-web
       - homepage.description=Web app
       - homepage.href=https://app.example.com
-      - homepage.siteMonitor=https://app.example.com
+      - homepage.siteMonitor=http://webapp-app:3000
       - homepage.server=my-docker
       - homepage.container=webapp-app
 

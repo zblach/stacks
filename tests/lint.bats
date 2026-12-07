@@ -77,6 +77,25 @@ nofinding() { ! finding "$@"; }
     homepage/server-unknown homepage/group-unknown homepage/href-host homepage/no-entry
 }
 
+@test "homepage/sitemonitor-external: warns when siteMonitor probes the service's own public host" {
+  run "$STACKS" lint --only homepage broken
+  finding WARN broken/smpublic homepage/sitemonitor-external "probes the public host sp.example.com; use http://sp:8080"
+  # no loadbalancer port label: the suggestion omits the port, and the host compare ignores case
+  finding WARN broken/smnoport homepage/sitemonitor-external "probes the public host SN.example.com"
+  grep -Eq 'broken/smnoport(:[0-9]+)? homepage/sitemonitor-external .*use http://sn$' <<<"$output"
+}
+
+@test "homepage/sitemonitor-external: quiet for an internal URL, no siteMonitor, or an external canary" {
+  run "$STACKS" lint -v --only homepage broken webapp homepage
+  # the rule did run in this same invocation
+  finding WARN broken/smpublic homepage/sitemonitor-external
+  nofinding "[A-Z]+" broken/sminternal homepage/sitemonitor-external   # internal URL
+  nofinding "[A-Z]+" broken/hrefmm homepage/sitemonitor-external       # router host, no siteMonitor
+  nofinding "[A-Z]+" broken/smcanary homepage/sitemonitor-external     # host is not the service's own
+  nofinding "[A-Z]+" webapp/app homepage/sitemonitor-external          # internal siteMonitor, public href kept
+  grep -q 'homepage.href=https://app.example.com' "$STACKS_ROOT/webapp/compose.yaml"
+}
+
 @test "homepage: server and group checks skipped with INFO when homepage config is absent" {
   rm -rf "$STACKS_ROOT/homepage/config"
   run "$STACKS" lint -v --only homepage broken/routed

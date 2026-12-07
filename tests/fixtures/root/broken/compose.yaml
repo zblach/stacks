@@ -102,6 +102,57 @@ services:
     labels:
       - wud.watch=true
       - wud.watch.digest=true
+  smpublic:
+    image: example/sp:1.0.0
+    container_name: sp
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.sp.rule=Host(`sp.example.com`)
+      - traefik.http.routers.sp.entrypoints=web
+      - traefik.http.services.sp.loadbalancer.server.port=8080
+      - homepage.group=Apps
+      - homepage.name=SP
+      - homepage.server=my-docker
+      - homepage.container=sp
+      - homepage.siteMonitor=https://sp.example.com/health
+  smnoport:
+    image: example/sn:1.0.0
+    container_name: sn
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.sn.rule=Host(`sn.example.com`)
+      - traefik.http.routers.sn.entrypoints=web
+      - homepage.group=Apps
+      - homepage.name=SN
+      - homepage.server=my-docker
+      - homepage.container=sn
+      - homepage.siteMonitor=https://SN.example.com
+  sminternal:
+    image: example/si:1.0.0
+    container_name: si
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.si.rule=Host(`si.example.com`)
+      - traefik.http.routers.si.entrypoints=web
+      - traefik.http.services.si.loadbalancer.server.port=8080
+      - homepage.group=Apps
+      - homepage.name=SI
+      - homepage.server=my-docker
+      - homepage.container=si
+      - homepage.siteMonitor=http://si:8080
+  smcanary:
+    image: example/sc:1.0.0
+    container_name: sc
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.sc.rule=Host(`sc.example.com`)
+      - traefik.http.routers.sc.entrypoints=web
+      - traefik.http.services.sc.loadbalancer.server.port=8080
+      - homepage.group=Apps
+      - homepage.name=SC
+      - homepage.server=my-docker
+      - homepage.container=sc
+      - homepage.siteMonitor=https://status.example.org
 
 networks:
   edge:

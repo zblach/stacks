@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Tooling for developing and testing `stacks`: shellcheck, bats, yq (pinned), gum (pinned).
 set -euo pipefail
-YQ_VERSION=4.54.3
-GUM_VERSION=0.16.2
+YQ_VERSION=4.54.3   # keep in step with mise.toml
+GUM_VERSION=0.16.2   # keep in step with mise.toml
 arch=$(dpkg --print-architecture)   # amd64 | arm64
 sudo apt-get update -qq
 sudo apt-get install -y -qq shellcheck bats

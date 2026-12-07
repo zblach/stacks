@@ -14,6 +14,11 @@
 | ($l | ."homepage.container") as $ctr
 | (((($l | ."homepage.href") // "") | sub("^[a-z]+://"; "") | sub("[/:?#].*$"; ""))) as $hrefhost
 | (([ $l | to_entries | .[] | select(.key | test("^traefik[.]http[.]routers[.][^.]+[.]rule$")) | .value | select(test("Host[(][`][^`]+[`][)]")) | capture("Host[(][`](?<h>[^`]+)[`][)]").h ] | .[0]) // "") as $rulehost
+| ((($l | ."homepage.siteMonitor") // "") | sub("^[a-z]+://"; "") | sub("[/:?#].*$"; "")) as $smhost
+| ($smhost | downcase) as $smlc
+| ([ $l | to_entries | .[] | select(.key | test("^traefik[.]http[.]routers[.][^.]+[.]rule$")) | .value | select(test("Host[(][`][^`]+[`][)]")) | capture("Host[(][`](?<h>[^`]+)[`][)]"; "g") | .h | downcase ]) as $rulehosts
+| ((([ $l | to_entries | .[] | select(.key | test("^traefik[.]http[.]services[.][^.]+[.]loadbalancer[.]server[.]port$")) | .value ] | .[0])) // "") as $port
+| ("http://" + ($cn // $k) + (if $port == "" then "" else ":" + $port end)) as $internal
 | [
     {"c": (($nhp > 0) and (($grp == null) or ($name == null))),
      "m": "ERROR homepage/required " + $k + ": homepage.group and homepage.name are required"},
@@ -31,6 +36,8 @@
      "m": "INFO homepage/config-unavailable " + $k + ": homepage docker.yaml/settings.yaml not found, server and group checks skipped"},
     {"c": (($nhp > 0) and ($hrefhost != "") and ($rulehost != "") and (($rulehost | test("[$]")) | not) and ($hrefhost != $rulehost)),
      "m": "WARN homepage/href-host " + $k + ": homepage.href host " + $hrefhost + " differs from Traefik Host() " + $rulehost},
+    {"c": (($smhost != "") and ((([ $rulehosts[] | select(. == $smlc) ] | length)) > 0)),
+     "m": "WARN homepage/sitemonitor-external " + $k + ": siteMonitor probes the public host " + $smhost + "; use " + $internal},
     {"c": ($nhp == 0),
      "m": "INFO homepage/no-entry " + $k + ": no homepage labels"}
   ]

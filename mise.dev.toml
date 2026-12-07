@@ -1,0 +1,5 @@
+# Dev-only tools (tests and linting the script). Loaded on top of mise.toml
+# when MISE_ENV=dev: `MISE_ENV=dev mise install`.
+[tools]
+bats = "1.13.0"
+shellcheck = "0.11.0"
