@@ -9,8 +9,10 @@
 #:                               first); gated on lint errors
 #:   prune                       docker image prune
 #:   list                        print the stacks found under STACKS_ROOT, one per line
-#:   new <name>                  create a stack: STACKS_ROOT/<name>/ with a compose.yaml
-#:                               template, an empty .env and a data/ directory
+#:   new <name> [--from FILE]    create a stack: STACKS_ROOT/<name>/ with a compose.yaml, an
+#:                               empty .env and a data/ directory. The compose file comes
+#:                               from the template, asking for each {{FOO}} in it; or, with
+#:                               --from, from FILE with the template applied to each service
 #:   edit <name>                 edit a stack's compose file in $VISUAL / $EDITOR (else vi),
 #:                               lint it before saving (like visudo)
 #:   lint                        check stacks against the rulesets
@@ -21,6 +23,13 @@
 #:   --only a,b      lint: run only these rulesets
 #:                   (wud, traefik, homepage, security, socket-proxy)
 #:   -v              lint: also show INFO findings
+#:   --from FILE     new: morph this compose file into the template
+#:   --from-stdin    new: the same, reading the compose file from stdin (paste, then
+#:                   Ctrl-D, or pipe it); a ```yaml fence around it is dropped
+#:   --services a,b  new --from: apply the template to these services only (default all)
+#:   --template FILE new: use this template (else $STACKS_TEMPLATE, else
+#:                   ~/.config/stacks/template.yaml, else the built-in one)
+#:   --set FOO=bar   new: answer {{FOO}} without asking (repeatable)
 #:   --no-lint       up, update: skip the lint gate
 #:   -h, --help      show this help
 #:   -V, --version   show the version
@@ -31,6 +40,7 @@
 #: Environment:
 #:   STACKS_ROOT      directory of stacks, one per subdirectory (default ~/custom_apps)
 #:   STACKS_RULES     rules directory (default: rules/ next to this script)
+#:   STACKS_TEMPLATE  template for new (default ~/.config/stacks/template.yaml)
 #:   STACKS_WUD_URL   WUD base URL for update (or one line in ~/.config/stacks/wud-url)
 #:   VISUAL, EDITOR   editor for edit (VISUAL first, then EDITOR, then vi)
 #:   NO_COLOR         disable color (gum honors it)
@@ -265,15 +275,17 @@ do_fmt() {
 
 # ---- new / edit -------------------------------------------------------------
 
-# Template for `stacks new`; @NAME@ becomes the stack name. It lints clean.
-new_template() {
-  sed "s/@NAME@/$1/g" <<'EOF'
-name: @NAME@
+# Built-in template for `stacks new`, used when there is no template file (see
+# new_template_file). {{NAME}} is the stack name and {{SERVICE}} the service key;
+# any other {{FOO}} or {{FOO:default}} is asked for. It lints clean.
+new_builtin_template() {
+  cat <<'EOF'
+name: {{NAME}}
 
 services:
   app:
-    container_name: @NAME@-app
-    image: ghcr.io/example/@NAME@:1.0.0   # TODO: the real image, with a pinned tag
+    container_name: {{NAME}}-{{SERVICE}}
+    image: ghcr.io/example/{{NAME}}:1.0.0   # TODO: the real image, with a pinned tag
     restart: unless-stopped
     init: true
     env_file: .env
@@ -289,19 +301,191 @@ services:
 EOF
 }
 
+# The template file: --template, else $STACKS_TEMPLATE (both must exist), else
+# ~/.config/stacks/template.yaml if present. Prints nothing for the built-in one.
+new_template_file() {
+  local f=${1:-${STACKS_TEMPLATE:-}}
+  if [ -n "$f" ]; then
+    [ -f "$f" ] || { echo "template not found: $f" >&2; return 1; }
+    echo "$f"
+  elif [ -f "$HOME/.config/stacks/template.yaml" ]; then
+    echo "$HOME/.config/stacks/template.yaml"
+  fi
+}
+
+# Placeholders are turned into plain words (__STK_FOO__) before yq reads the template,
+# since "{{FOO}}" at the start of a value is not valid YAML. ph_subst then swaps one
+# word for its value in every string and key, and yq quotes the result as needed, so an
+# answer such as "a: b" or "x #y" cannot break the YAML. Input compose files are never
+# pre-processed, so a {{...}} in them (Homepage's {{HOMEPAGE_VAR_*}}) passes through.
+SUBST_YQ='(.. | select(kind == "scalar" and tag == "!!str")) |= (split(strenv(P)) | join(strenv(V)))
+  | (.. | select(kind == "map")) |= with_entries(.key |= (split(strenv(P)) | join(strenv(V))))'
+ph_subst() { P="__STK_$2__" V=$3 yq -i "$SUBST_YQ" "$1"; }   # ph_subst FILE NAME VALUE
+
+# Build the new compose file in $work/out.yaml without touching the stack directory.
+# Without --from the template is the file; with it, each input service is the template's
+# one service with the input's own keys on top (input wins; maps such as labels merge,
+# lists are replaced). Top level likewise: template keys fill what the input lacks.
+# Prints the notes for the caller on stdout; uses $name, $from, $only, $work, $tplfile
+# and the assoc arrays answers/dflt of do_new (dynamic scope).
+new_build() {
+  local raw=$work/template.raw t=$work/template.yaml o=$work/out.yaml in=$work/in.yaml
+  local err p n v k nsvc svcs=() ask=() known
+
+  if [ -n "$tplfile" ]; then cat -- "$tplfile" >"$raw"; else new_builtin_template >"$raw"; fi
+  while IFS= read -r p; do
+    p=${p#\{\{}; p=${p%\}\}}; n=${p%%:*}
+    [ -n "${dflt[$n]+x}" ] || { p=${p#*:}; dflt[$n]=${p//%NAME%/$name}; }
+  done < <(grep -oE '\{\{[A-Z][A-Z0-9_]*:[^}]*\}\}' "$raw" || true)
+  sed -E -e 's/\{\{HOMEPAGE_/__STKHP__/g' \
+         -e 's/\{\{([A-Z][A-Z0-9_]*)(:[^}]*)?\}\}/__STK_\1__/g' "$raw" >"$t.in"
+  err=$(yq -e '.services | kind == "map" and length > 0' "$t.in" 2>&1 >/dev/null) || {
+    echo "template ${tplfile:-(built-in)}: needs a services map with at least one service${err:+: ${err%%$'\n'*}}" >&2; return 1; }
+  yq --from-file "$rules/normalize.yq" "$t.in" >"$t" || return 1
+  nsvc=$(yq '.services | length' "$t")
+
+  if [ -z "$from" ]; then
+    cp "$t" "$o"
+    mapfile -t svcs < <(yq '.services | keys | .[]' "$t")
+    for k in "${svcs[@]}"; do
+      K=$k P=__STK_SERVICE__ V=$k yq -i '.services[strenv(K)] |= ('"$SUBST_YQ"')' "$o"
+    done
+  else
+    err=$(yq -e '.services | kind == "map" and length > 0' "$from" 2>&1 >/dev/null) || {
+      echo "$from_label: not a compose file with services${err:+: ${err%%$'\n'*}}" >&2; return 1; }
+    [ "$nsvc" -eq 1 ] || {
+      echo "template ${tplfile:-(built-in)}: has $nsvc services; with --from it must have exactly one (the pattern every service gets)" >&2; return 1; }
+    yq 'explode(.)' "$from" | yq --from-file "$rules/normalize.yq" >"$in" || return 1
+    mapfile -t svcs < <(yq '.services | keys | .[]' "$in")
+    if [ -n "$only" ]; then
+      known=" ${svcs[*]} "
+      IFS=, read -ra ask <<<"$only"
+      for k in "${ask[@]}"; do
+        [[ $known == *" $k "* ]] || { echo "$from_label has no service $k (has: ${svcs[*]})" >&2; return 1; }
+      done
+      svcs=("${ask[@]}"); ask=()
+    fi
+    yq '.services | to_entries | .[0].value' "$t" >"$work/skel.yaml"
+    yq 'del(.services)' "$t" >"$work/trest.yaml"
+    cp "$in" "$o"
+    for k in "${svcs[@]}"; do
+      cp "$work/skel.yaml" "$work/sk.yaml"
+      P=__STK_SERVICE__ V=$k yq -i "$SUBST_YQ" "$work/sk.yaml"
+      if [ "$(K=$k yq '.services[strenv(K)] | kind' "$in")" = map ]; then
+        K=$k yq '.services[strenv(K)]' "$in" >"$work/svc.yaml"
+        # a template comment on a key the input sets (image: ... # pin it) would be stale
+        while IFS= read -r n; do
+          X=$n yq -i 'with(select(has(strenv(X))); .[strenv(X)] line_comment = "")' "$work/sk.yaml"
+        done < <(yq '. | to_entries | .[] | select(.value | kind == "scalar") | .key' "$work/svc.yaml")
+        yq eval-all 'select(fi == 0) * select(fi == 1)' "$work/sk.yaml" "$work/svc.yaml" >"$work/m.yaml" || return 1
+      else
+        cp "$work/sk.yaml" "$work/m.yaml"   # a service written as "db:" with nothing under it
+      fi
+      K=$k M=$work/m.yaml yq -i '.services[strenv(K)] = load(strenv(M))' "$o" || return 1
+    done
+    N=$name O=$o yq -n '.name = strenv(N) | .services = load(strenv(O)).services' >"$work/base.yaml"
+    yq 'del(.services)' "$o" >"$work/orest.yaml"
+    yq eval-all 'select(fi == 0) * select(fi == 1) * select(fi == 2)' \
+      "$work/base.yaml" "$work/trest.yaml" "$work/orest.yaml" | N=$name yq '.name = strenv(N)' >"$work/merged.yaml" || return 1
+    mv "$work/merged.yaml" "$o"
+    # Relative paths in the source resolve against its directory, not the new stack's.
+    # shellcheck disable=SC2016  # $s is a yq variable
+    p=$(yq '[.services[] | select(kind == "map") | . as $s | [
+        {"c": ($s | has("build")), "m": "build"},
+        {"c": ($s | has("env_file")), "m": "env_file"},
+        {"c": ((($s.volumes // []) | map(select(kind == "scalar" and test("^[.]"))) | length) > 0), "m": "./ mounts"}
+      ] | .[] | select(.c == true) | .m] | unique | join(", ")' "$in")
+    [ -z "$p" ] || echo "note: $from_label uses $p; relative paths now resolve against the new stack, so copy what they point to"
+  fi
+
+  ph_subst "$o" NAME "$name"
+  mapfile -t ask < <(yq '(.. | select(kind == "scalar" and tag == "!!str")), (.. | select(kind == "map") | keys | .[])' "$o" |
+    grep -oE '__STK_[A-Z][A-Z0-9_]*__' | awk '!seen[$0]++' || true)
+  for p in ${ask[@]+"${ask[@]}"}; do
+    n=${p#__STK_}; n=${n%__}
+    [ "$n" != SERVICE ] || { echo "{{SERVICE}} only works inside a service" >&2; return 1; }
+    if [ -n "${answers[$n]+x}" ]; then
+      v=${answers[$n]}; used[$n]=1
+    else
+      v=$(gum input --header "$n" --prompt "$name: $n > " --value "${dflt[$n]-}") || {
+        echo "no value for $n (pass --set $n=VALUE)" >&2; return 1; }
+    fi
+    [ -n "$v" ] || { echo "$n: empty value" >&2; return 1; }
+    [[ $v != *$'\n'* ]] || { echo "$n: value must be one line" >&2; return 1; }
+    ph_subst "$o" "$n" "$v"
+  done
+  for n in ${answers[@]+"${!answers[@]}"}; do [ -n "${used[$n]+x}" ] || echo "note: --set $n=... matched no placeholder" >&2; done
+  P=__STKHP__ V='{{HOMEPAGE_' yq -i "$SUBST_YQ" "$o"
+}
+
 do_new() {
-  local name=${1:-} dir
-  case $name in -*) echo "unknown option: $name (try: stacks --help)" >&2; return 2;; esac
-  [ $# -eq 1 ] || { echo "usage: stacks new <name>" >&2; return 2; }
+  local name='' from='' from_label='' from_stdin=0 only='' tplfile='' opt val dir work pos=() notes
+  local -A answers=() dflt=() used=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --from-stdin) from_stdin=1; shift; continue ;;
+      --from | --template | --set | --services)
+        [ $# -ge 2 ] || { echo "$1 needs a value" >&2; return 2; }
+        opt=$1 val=$2; shift 2 ;;
+      --from=* | --template=* | --set=* | --services=*) opt=${1%%=*} val=${1#*=}; shift ;;
+      -*) echo "unknown option: $1 (try: stacks --help)" >&2; return 2 ;;
+      *) pos+=("$1"); shift; continue ;;
+    esac
+    case $opt in
+      --from) from=$val ;;
+      --template) tplfile=$val ;;
+      --services) only=$val ;;
+      --set)
+        [[ $val =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] || { echo "--set wants NAME=value with NAME in capitals: $val" >&2; return 2; }
+        case ${BASH_REMATCH[1]} in NAME | SERVICE) echo "${BASH_REMATCH[1]} is filled in by stacks, not --set" >&2; return 2;; esac
+        answers[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]} ;;
+    esac
+  done
+  [ ${#pos[@]} -eq 1 ] || { echo "usage: stacks new <name> [--from compose.yaml] [--template FILE] [--set NAME=value]..." >&2; return 2; }
+  name=${pos[0]}
   [[ $name =~ ^[a-z0-9][a-z0-9_-]*$ ]] && [ "$name" != all ] || {
     echo "invalid stack name: $name (lowercase letters, digits, - and _; not 'all')" >&2; return 2; }
+  [ "$from_stdin" = 0 ] || [ -z "$from" ] || { echo "use --from FILE or --from-stdin, not both" >&2; return 2; }
+  [ -z "$only" ] || [ -n "$from" ] || [ "$from_stdin" = 1 ] || { echo "--services needs --from or --from-stdin" >&2; return 2; }
   [ -d "$root" ] || { echo "$root does not exist: create it, or set STACKS_ROOT" >&2; return 1; }
   dir=$root/$name
   [ ! -e "$dir" ] || { echo "$name already exists in $root" >&2; return 1; }
+  [ -z "$from" ] || [ -f "$from" ] || { echo "$from: no such file" >&2; return 1; }
+  [ -f "$rules/normalize.yq" ] && [ -f "$rules/sort-labels.yq" ] || { echo "rules not found in $rules" >&2; return 1; }
+  tplfile=$(new_template_file "$tplfile") || return 1
+
+  # Everything is built and asked for in a scratch directory first, so a failure or
+  # Ctrl-C creates nothing under STACKS_ROOT.
+  work=$(mktemp -d) || return 1
+  # shellcheck disable=SC2064  # expanded now on purpose: locals are gone when EXIT fires
+  trap "rm -rf -- $(printf %q "$work")" EXIT
+  trap 'exit 1' INT TERM HUP
+  if [ "$from_stdin" = 1 ]; then
+    [ ! -t 0 ] || echo "paste the compose file, then press Ctrl-D:" >&2
+    # drop the ```yaml fences a README sample comes in
+    sed -e '/^[[:space:]]*```/d' >"$work/stdin.yaml" || return 1
+    grep -q '[^[:space:]]' "$work/stdin.yaml" || { echo "nothing on stdin" >&2; return 1; }
+    from=$work/stdin.yaml
+    # the questions below need the terminal, which a pipe took the place of
+    [ -t 0 ] || { ( : </dev/tty ) 2>/dev/null && exec 0</dev/tty; }
+  fi
+  from_label=${from_label:-$from}
+  [ "$from_stdin" = 0 ] || from_label='(stdin)'
+  notes=$(new_build) || return 1
+  (set -o pipefail; fmt_render "$work/out.yaml" |
+    sed -E -e 's/__STK_([A-Z][A-Z0-9_]*)__/{{\1}}/g' -e 's/__STKHP__/{{HOMEPAGE_/g') >"$work/final.yaml" || {
+    echo "could not render the compose file" >&2; return 1; }
+  yq -e '.services | kind == "map"' "$work/final.yaml" >/dev/null 2>&1 || {
+    echo "the generated compose file is not valid" >&2; return 1; }
+
   mkdir "$dir" || return 1
-  { new_template "$name" >"$dir/compose.yaml" && : >"$dir/.env" && chmod 600 "$dir/.env" && mkdir "$dir/data"; } || {
+  { cp "$work/final.yaml" "$dir/compose.yaml" && : >"$dir/.env" && chmod 600 "$dir/.env" && mkdir "$dir/data"; } || {
     rm -rf -- "$dir"; echo "could not create $dir" >&2; return 1; }
+  [ -z "$notes" ] || echo "$notes"
   echo "created $dir: compose.yaml, .env, data/"
+  if [ -n "$from" ]; then
+    (cd "$dir" && lint_report) || true   # a first draft: findings are for the editor, not a failure
+  fi
   echo "next: stacks edit $name"
 }
 
@@ -369,7 +553,8 @@ complete_words() {
   prev=${*:n-1:1}
   case $cmd in
     completion) echo bash; return;;
-    prune | list | new) return;;
+    prune | list) return;;
+    new) [[ $cur == -* ]] && printf '%s\n' --from --from-stdin --services --template --set; return 0;;
   esac
   if [ "$prev" = --only ]; then printf '%s\n' "${rulesets[@]}"; return; fi
   if [[ $cur == -* ]]; then

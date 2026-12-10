@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Test stub for gum: confirm answers from GUM_CONFIRM_RC, choose prints GUM_CHOOSE (fails if unset), style prints its text, table runs the real gum.
+# Test stub for gum: confirm answers from GUM_CONFIRM_RC, choose prints GUM_CHOOSE (fails if unset), input prints GUM_INPUT_<header> (else its --value, as if Enter were pressed; fails without either), style prints its text, table runs the real gum.
 case ${1:-} in
   confirm) exit "${GUM_CONFIRM_RC:-0}" ;;
   choose) [ -n "${GUM_CHOOSE:-}" ] && echo "$GUM_CHOOSE" ;;
+  input) h= d=; shift
+    while [ $# -gt 0 ]; do case $1 in --header) h=$2; shift 2 ;; --value) d=$2; shift 2 ;; *) shift ;; esac; done
+    v=GUM_INPUT_$h
+    if [ -n "${!v:-}" ]; then echo "${!v}"; elif [ -n "$d" ]; then echo "$d"; else exit 1; fi ;;
   table) # rendering is gum's job, so tests use the real one (tests skip when it is absent)
     real=$(PATH=${PATH#"$(dirname "$0"):"} command -v gum) || { echo "gum stub: no real gum for table" >&2; exit 1; }
     exec "$real" "$@" ;;

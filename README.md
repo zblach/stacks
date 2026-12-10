@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/zblach/stacks/actions/workflows/ci.yml/badge.svg)](https://github.com/zblach/stacks/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Bash CLI for the compose stacks in `~/custom_apps/<app>/compose.yaml`: `status`, `up`, `down`, `pull`, `update`, `prune`, plus `new`, `edit`, `lint`, `fmt` and tab completion.
+Bash CLI for the compose stacks in `~/custom_apps/<app>/compose.yaml`: `status`, `up`, `down`, `pull`, `update`, `prune`, plus `new` (from a template, or by morphing a compose file into it), `edit`, `lint`, `fmt` and tab completion.
 
 <img src="docs/status.png" alt="stacks status: one table across stacks" width="900">
 
@@ -61,7 +61,8 @@ Stacks are expected at `~/custom_apps/<app>/compose.yaml` by default; override t
 ```
 stacks                                        # no arguments: pick an action with gum
 stacks list                                   # the stacks found under STACKS_ROOT, one per line
-stacks new <name>                             # create a stack from a template
+stacks new <name> [--from compose.yaml | --from-stdin] [--template FILE] [--set FOO=bar]... [--services a,b]
+                                              # create a stack from a template
 stacks edit <name>                            # edit its compose file, linted before it is saved
 stacks --help | --version
 stacks status [stack...|all]                  # one table: stack, service, image, status, ports, host
@@ -74,7 +75,7 @@ stacks completion bash
 
 Without stack arguments, `lint` and `status` cover every stack; the other actions ask you to pick stacks with `gum`. `update` only offers stacks that WUD reports an update for.
 
-- `new <name>` creates `<STACKS_ROOT>/<name>/` with a `compose.yaml` template (one hardened service that lints clean, with its image and tag to fill in), an empty `.env` (mode 600) and a `data/` directory. The name is lowercase letters, digits, `-` and `_` (what Compose accepts for a project name; `all` is reserved). It refuses a name that already exists, and creates nothing outside the new directory; `STACKS_ROOT` itself must exist.
+- `new <name>` creates `<STACKS_ROOT>/<name>/` with a `compose.yaml`, an empty `.env` (mode 600) and a `data/` directory. The name is lowercase letters, digits, `-` and `_` (what Compose accepts for a project name; `all` is reserved). It refuses a name that already exists, and creates nothing outside the new directory; `STACKS_ROOT` itself must exist. The compose file is built from a [template](#templates) in a scratch directory first, so a failure or Ctrl-C leaves nothing behind.
 - `edit <name>` works the way `visudo` does. It opens a copy of the stack's compose file, `.compose.edit.yaml` next to the original, in `$VISUAL`, else `$EDITOR`, else `vi` (arguments in the variable are fine, such as `code -w`). When you quit it lints the copy, with the same rules and the same Docker resolve as `stacks lint` (relative paths and `.env` resolve because the copy sits in the stack directory). Warnings are shown and the save goes ahead. On errors you get `edit again` (same copy, your changes kept), `save anyway` or `discard`. No changes means no lint and no write. The copy's name is a lock: a second `edit` of the same stack refuses while it exists, and it is removed on every exit, including Ctrl-C. If the original changed on disk while you edited, it is not overwritten; your version is left as `<file>.edited`.
 - `--version` prints `stacks <version>`. Releases carry the tag (stamped into the script by the release workflow); a clone reports `git describe`, or `dev` outside a git checkout. `--help` works without any of the requirements installed. Unknown actions and options exit 2. Everything user-facing (tables, lint findings, the summary block) is rendered by gum, which handles terminal detection and honors `NO_COLOR`.
 - `status` reads `docker compose ps --format json` from every stack and prints one table (`STACK SERVICE IMAGE STATUS PORTS HOST`), so columns line up across stacks. HOST is the service's Traefik router `Host()` (every host if there are several), falling back to the host of `homepage.href`, read from `docker compose config` so `${VARS}` from `.env` are resolved; `-` when there is none. The table is rendered by `gum table` (piped, gum drops the styling). The `update` summary uses the same renderer. `down`, `pull`, `up` and `prune` stream Docker's own progress output. A run over several stacks ends with a `summary:` block on stderr, one `stack: ok` or `stack: failed` line per stack in the order run (colored on a terminal); the exit code is 1 if any stack failed.
@@ -83,6 +84,37 @@ Without stack arguments, `lint` and `status` cover every stack; the other action
 - Homepage rules read `homepage/config/docker.yaml` and `settings.yaml` under the stacks root for valid servers and groups; if absent they skip with INFO.
 - `fmt` normalizes labels to map form, sorts them (`homepage.*`, `traefik.*`, `wud.*`), restores blank lines between services, shows `diff -u`, asks via `gum confirm`. It never touches `$$`, and refuses a stack when the rewrite would lose a comment.
 - Env overrides: `STACKS_ROOT`, `STACKS_RULES`, `STACKS_WUD_URL`. No host-specific values live in this repo: hostnames, URLs and credentials come from the environment or `~/.config/stacks/`.
+
+## Templates
+
+`stacks new` builds the compose file from a template: `--template FILE`, else `$STACKS_TEMPLATE`, else `~/.config/stacks/template.yaml`, else a built-in one (a single hardened service with WUD labels). A template is an ordinary compose file with placeholders:
+
+```yaml
+name: {{NAME}}
+
+networks:
+  proxy:
+    external: true
+
+services:
+  app:
+    container_name: {{NAME}}-{{SERVICE}}
+    image: {{IMAGE}}
+    restart: unless-stopped
+    cap_drop: [ALL]
+    networks: [default, proxy]
+    labels:
+      - wud.watch=true
+      - traefik.http.routers.{{NAME}}.rule=Host(`{{HOST:%NAME%.example.com}}`)
+      - traefik.http.services.{{NAME}}.loadbalancer.server.port={{PORT:8080}}
+```
+
+- `{{NAME}}` is the stack name and `{{SERVICE}}` the service's key (only inside a service). `{{FOO}}` is anything else, asked for with `gum input`; `{{FOO:default}}` pre-fills the answer (`%NAME%` in a default is the stack name; a default cannot contain `}`). Placeholders are capitals, digits and `_`. `{{HOMEPAGE_...}}` is left alone, since Homepage uses that syntax. Each placeholder is asked once however often it appears, and `--set FOO=bar` answers it without asking (for scripts); an empty or multi-line answer is refused, and so is a missing one when gum has no terminal.
+- Template arguments (`{{FOO}}`, filled in once, when the stack is created) and Compose variables (`${FOO}`, resolved by Docker Compose from `.env` every time the stack runs) are separate things. `stacks new` never reads, writes or substitutes `${...}` or `$$`: they pass through unchanged, in the template and in a `--from` file, and values that belong in `.env` stay there.
+- Answers are substituted as values, never as text, so an answer such as `a: b` or `x #y` is quoted rather than breaking the YAML.
+- The result is written in the same shape `stacks fmt` produces (labels as a sorted map, blank lines between services), so `fmt` has nothing to change on a new stack.
+
+**Morphing a compose file.** `stacks new <name> --from docker-compose.yml` takes an existing file (from an upstream project, say) and applies the template to it. `--from-stdin` does the same with the file read from stdin: run it and paste the sample, then press Ctrl-D, or pipe it (`pbpaste | stacks new <name> --from-stdin`). A ```` ```yaml ```` fence around the sample, as copied from a README, is dropped, and the questions that follow are still asked on the terminal. The template must have exactly one service; it is the pattern that every service in the input gets, with `{{SERVICE}}` set per service (`--services a,b` limits it to those, the rest are copied unchanged). Where both set a key, **the input wins and the template fills the gaps**: `restart: always` in the input beats the template's `restart`, but a `cap_drop` only the template has is added. Maps merge key by key (so `labels` from both are kept, the input's value winning per label; list-form labels are converted to map form), lists are replaced by the input's. At the top level the template's other keys (`networks`, `volumes`, `x-...`) fill in whatever the input lacks; `name:` is always the stack name. A placeholder is asked for only if it is still there after the merge: an input that sets `image:` is never asked for `{{IMAGE}}`. A template line comment on a key the input sets is dropped. Anchors and `<<:` merges in the input are resolved. When it is done `new` lints the stack and prints the findings; they do not fail the command, they are a to-do list for `stacks edit`.
 
 ## Rules
 
@@ -185,6 +217,7 @@ New ruleset: add `rules/<name>.yq`, then add the name to `rulesets=` and the def
 - `fmt` re-inserts blank lines only between top-level keys and services.
 - Label comments block `fmt` for that stack, by design.
 - Not tested: interactive `gum`, `update` against a live WUD, completion in a live shell (the function is tested by driving `COMP_WORDS`).
+- `new --from` does not follow relative paths: `build:`, `env_file:` and `./` mounts in the source resolve against the source file's directory, not the new stack's (`new` says so when it sees them). It does not copy a sibling `.env`, and merges `environment` only when both sides use the same form (map or list); otherwise the input's replaces the template's.
 - `edit` replaces the compose file with a rename, so a symlinked compose file becomes a regular file. Only the compose file is edited, not `.env` or included files.
 - If you decline "Apply?" in `update`, the sed-edited compose files stay modified.
 

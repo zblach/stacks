@@ -10,6 +10,9 @@ setup() {
   printf 'POSTGRES_USER=u\n' > "$STACKS_ROOT/webapp/.env"
   printf 'HOMEPAGE_HOST=h.example.com\n' > "$STACKS_ROOT/homepage/.env"
   STACKS="$PKG/stacks"
+  export HOME="$BATS_TEST_TMPDIR/home"   # no real ~/.config/stacks/template.yaml
+  mkdir -p "$HOME"
+  unset STACKS_TEMPLATE
 }
 
 has_ids() { # has_ids id...
@@ -503,6 +506,286 @@ editor() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"does not exist"* ]]
   [ ! -e "$BATS_TEST_TMPDIR/nope" ]
+}
+
+# A template with one service, a required {{IMAGE}}, a defaulted {{HOST:...}} and Homepage's own {{...}} syntax.
+template() {
+  cat >"$BATS_TEST_TMPDIR/tpl.yaml" <<'EOF'
+name: {{NAME}}
+
+networks:
+  proxy:
+    external: true
+
+services:
+  app:
+    container_name: {{NAME}}-{{SERVICE}}
+    image: {{IMAGE}}   # pin the tag
+    restart: unless-stopped
+    cap_drop: [ALL]
+    networks: [default, proxy]
+    labels:
+      - wud.watch=true
+      - traefik.http.routers.{{NAME}}.rule=Host(`{{HOST:%NAME%.example.com}}`)
+      - homepage.widget.url={{HOMEPAGE_VAR_URL}}
+EOF
+  export STACKS_TEMPLATE="$BATS_TEST_TMPDIR/tpl.yaml"
+}
+
+source_compose() {
+  cat >"$BATS_TEST_TMPDIR/src.yaml" <<'EOF'
+services:
+  web:
+    image: nginx:1.27
+    restart: always
+    ports: ["80:80"]
+    labels:
+      - foo=bar
+      - wud.watch=false
+      - homepage.description={{.Name}}
+    volumes:
+      - ./html:/usr/share/nginx/html
+  db:
+  cache:
+    image: redis:7
+volumes:
+  pgdata:
+EOF
+}
+
+@test "new: asks for each {{FOO}} (once), uses the default on Enter, quotes awkward answers" {
+  template
+  GUM_INPUT_IMAGE='ghcr.io/x/y: 1 #z' run "$STACKS" new asked
+  [ "$status" -eq 0 ]
+  f=$STACKS_ROOT/asked/compose.yaml
+  grep -q '^name: asked$' "$f"
+  grep -q 'container_name: asked-app' "$f"
+  grep -qF "image: 'ghcr.io/x/y: 1 #z'" "$f"
+  grep -qF 'Host(`asked.example.com`)' "$f"          # %NAME% in a default
+  grep -qF "{{HOMEPAGE_VAR_URL}}" "$f"                # Homepage's syntax is left alone
+  ! grep -q '__STK' "$f"
+  yq -e '.services.app.labels."wud.watch" == "true"' "$f" >/dev/null
+  # the new file is already what `fmt` would write
+  run "$STACKS" fmt asked
+  [[ "$output" == *"already canonical"* ]]
+}
+
+@test "new: --set answers without asking, and an unused --set is noted" {
+  template
+  run "$STACKS" new setapp --set IMAGE=nginx:1 --set HOST=a.test --set NOPE=1
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"--set NOPE=... matched no placeholder"* ]]
+  grep -qF 'Host(`a.test`)' "$STACKS_ROOT/setapp/compose.yaml"
+  grep -q 'image: nginx:1' "$STACKS_ROOT/setapp/compose.yaml"
+  run "$STACKS" new bad --set image=x
+  [ "$status" -eq 2 ]
+  run "$STACKS" new bad --set NAME=x
+  [ "$status" -eq 2 ]
+}
+
+@test "new: no answer (ctrl-c, no tty) or an empty one creates nothing" {
+  template
+  run "$STACKS" new nothing
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no value for IMAGE"* ]]
+  [ ! -e "$STACKS_ROOT/nothing" ]
+  run "$STACKS" new nothing --set IMAGE=
+  [ "$status" -eq 1 ]
+  [ ! -e "$STACKS_ROOT/nothing" ]
+  run "$STACKS" new nothing --set $'IMAGE=a\nb'
+  [ "$status" -eq 1 ]
+  [ ! -e "$STACKS_ROOT/nothing" ]
+}
+
+@test "new: template lookup: --template, STACKS_TEMPLATE, ~/.config/stacks/template.yaml, else built-in" {
+  mkdir -p "$HOME/.config/stacks"
+  printf 'services:\n  s:\n    image: from-home:1\n' >"$HOME/.config/stacks/template.yaml"
+  run "$STACKS" new viahome
+  grep -q from-home "$STACKS_ROOT/viahome/compose.yaml"
+  printf 'services:\n  s:\n    image: from-env:1\n' >"$BATS_TEST_TMPDIR/env.yaml"
+  STACKS_TEMPLATE="$BATS_TEST_TMPDIR/env.yaml" run "$STACKS" new viaenv
+  grep -q from-env "$STACKS_ROOT/viaenv/compose.yaml"
+  printf 'services:\n  s:\n    image: from-flag:1\n' >"$BATS_TEST_TMPDIR/flag.yaml"
+  STACKS_TEMPLATE="$BATS_TEST_TMPDIR/env.yaml" run "$STACKS" new viaflag --template "$BATS_TEST_TMPDIR/flag.yaml"
+  grep -q from-flag "$STACKS_ROOT/viaflag/compose.yaml"
+  rm "$HOME/.config/stacks/template.yaml"
+  run "$STACKS" new builtin
+  grep -q 'container_name: builtin-app' "$STACKS_ROOT/builtin/compose.yaml"
+  run "$STACKS" new missing --template "$BATS_TEST_TMPDIR/nope.yaml"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"template not found"* ]]
+  [ ! -e "$STACKS_ROOT/missing" ]
+}
+
+@test "new: a template that is not a compose file is an error and creates nothing" {
+  printf 'services: [\n' >"$BATS_TEST_TMPDIR/bad.yaml"
+  run "$STACKS" new t1 --template "$BATS_TEST_TMPDIR/bad.yaml"
+  [ "$status" -eq 1 ]
+  printf 'name: x\n' >"$BATS_TEST_TMPDIR/nosvc.yaml"
+  run "$STACKS" new t2 --template "$BATS_TEST_TMPDIR/nosvc.yaml"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"services map"* ]]
+  printf 'name: {{SERVICE}}\nservices:\n  s:\n    image: a:1\n' >"$BATS_TEST_TMPDIR/svc.yaml"
+  run "$STACKS" new t3 --template "$BATS_TEST_TMPDIR/svc.yaml"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"SERVICE"* ]]
+  [ ! -e "$STACKS_ROOT/t1" ] && [ ! -e "$STACKS_ROOT/t2" ] && [ ! -e "$STACKS_ROOT/t3" ]
+}
+
+@test "new --from: input wins, template fills gaps, labels merge, maps of the input survive" {
+  template; source_compose
+  run "$STACKS" new morphed --from "$BATS_TEST_TMPDIR/src.yaml" --set IMAGE=zzz:1
+  [ "$status" -eq 0 ]
+  f=$STACKS_ROOT/morphed/compose.yaml
+  [[ "$output" == *"uses ./ mounts"* ]]
+  [[ "$output" != *"build"* ]]
+  [[ "$output" == *"created "* && "$output" == *"next: stacks edit morphed"* ]]
+  [ "$(yq '.name' "$f")" = morphed ]
+  [ "$(yq '.services.web.image' "$f")" = nginx:1.27 ]            # input image beats {{IMAGE}}
+  [ "$(yq '.services.web.restart' "$f")" = always ]              # input beats template
+  [ "$(yq '.services.web.container_name' "$f")" = morphed-web ]  # template fills, {{SERVICE}} per service
+  [ "$(yq '.services.web.cap_drop[0]' "$f")" = ALL ]
+  [ "$(yq '.services.web.ports[0]' "$f")" = 80:80 ]
+  [ "$(yq '.services.web.labels.foo' "$f")" = bar ]              # labels are merged
+  [ "$(yq '.services.web.labels."wud.watch"' "$f")" = false ]    # input label wins
+  [ "$(yq '.services.web.labels."homepage.description"' "$f")" = '{{.Name}}' ]
+  [ "$(yq '.services.db.container_name' "$f")" = morphed-db ]    # a bare "db:" still gets the template
+  [ "$(yq '.services.db.image' "$f")" = zzz:1 ]                  # ...and asks for what it lacks
+  [ "$(yq '.services.cache.image' "$f")" = redis:7 ]
+  [ "$(yq '.networks.proxy.external' "$f")" = true ]             # top level: template fills
+  yq -e '.volumes | has("pgdata")' "$f" >/dev/null               # ...and the input's stays
+  ! grep -q 'image: nginx:1.27 *# pin' "$f"                      # no stale template comment on an input value
+  [ "$(stat -c %a "$STACKS_ROOT/morphed/.env" 2>/dev/null || stat -f %Lp "$STACKS_ROOT/morphed/.env")" = 600 ]
+  [ -d "$STACKS_ROOT/morphed/data" ]
+}
+
+@test "new --from-stdin: same as --from; a README fence is dropped; messages say (stdin)" {
+  template; source_compose
+  { echo '```yaml'; cat "$BATS_TEST_TMPDIR/src.yaml"; echo '```'; } >"$BATS_TEST_TMPDIR/fenced.yaml"
+  run "$STACKS" new piped --from-stdin --set IMAGE=zzz:1 <"$BATS_TEST_TMPDIR/fenced.yaml"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"note: (stdin) uses ./ mounts"* ]]
+  f=$STACKS_ROOT/piped/compose.yaml
+  [ "$(yq '.services.web.image' "$f")" = nginx:1.27 ]
+  [ "$(yq '.services.web.container_name' "$f")" = piped-web ]
+  [ "$(yq '.services.db.image' "$f")" = zzz:1 ]
+  run "$STACKS" new piped2 --from-stdin --services web --set IMAGE=zzz:1 <"$BATS_TEST_TMPDIR/src.yaml"
+  [ "$status" -eq 0 ]
+  [ "$(yq '.services.cache | has("container_name")' "$STACKS_ROOT/piped2/compose.yaml")" = false ]
+}
+
+@test "new --from-stdin: empty or invalid input, or both sources, creates nothing" {
+  template
+  run "$STACKS" new e1 --from-stdin </dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"nothing on stdin"* ]]
+  run "$STACKS" new e2 --from-stdin <<<"foo: bar"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"(stdin): not a compose file"* ]]
+  run "$STACKS" new e3 --from-stdin --from /dev/null </dev/null
+  [ "$status" -eq 2 ]
+  [ ! -e "$STACKS_ROOT/e1" ] && [ ! -e "$STACKS_ROOT/e2" ] && [ ! -e "$STACKS_ROOT/e3" ]
+}
+
+@test "new: Compose ${VAR} and $$ are not template arguments; they pass through, in the template and the input" {
+  cat >"$BATS_TEST_TMPDIR/env.yaml" <<'EOF'
+services:
+  app:
+    image: {{IMAGE}}
+    environment:
+      DB_PASSWORD: ${DB_PASSWORD:?set it in .env}
+      TZ: ${TZ:-Etc/UTC}
+    labels:
+      - wud.tag.include=^1\.\d+\.\d+$$
+EOF
+  printf 'services:\n  w:\n    image: w:1\n    environment:\n      API_KEY: ${API_KEY:?set it}\n' >"$BATS_TEST_TMPDIR/in.yaml"
+  run "$STACKS" new envq --template "$BATS_TEST_TMPDIR/env.yaml" --set IMAGE=a:1
+  [ "$status" -eq 0 ]
+  f=$STACKS_ROOT/envq/compose.yaml
+  [ "$(yq '.services.app.environment.DB_PASSWORD' "$f")" = '${DB_PASSWORD:?set it in .env}' ]
+  [ "$(yq '.services.app.environment.TZ' "$f")" = '${TZ:-Etc/UTC}' ]
+  [ "$(yq '.services.app.labels."wud.tag.include"' "$f")" = '^1\.\d+\.\d+$$' ]
+  run "$STACKS" new envm --template "$BATS_TEST_TMPDIR/env.yaml" --from "$BATS_TEST_TMPDIR/in.yaml" --set IMAGE=a:1
+  [ "$status" -eq 0 ]
+  f=$STACKS_ROOT/envm/compose.yaml
+  [ "$(yq '.services.w.environment.API_KEY' "$f")" = '${API_KEY:?set it}' ]
+  [ "$(yq '.services.w.environment.DB_PASSWORD' "$f")" = '${DB_PASSWORD:?set it in .env}' ]
+}
+
+@test "new --from: IMAGE is only asked when some service lacks an image" {
+  template
+  printf 'services:\n  a:\n    image: a:1\n  b:\n    image: b:2\n' >"$BATS_TEST_TMPDIR/two.yaml"
+  run "$STACKS" new noask --from "$BATS_TEST_TMPDIR/two.yaml"   # no --set, no GUM_INPUT_IMAGE: asking would fail
+  [ "$status" -eq 0 ]
+  [ "$(yq '.services.b.image' "$STACKS_ROOT/noask/compose.yaml")" = b:2 ]
+}
+
+@test "new --from --services: only the named services get the template" {
+  template; source_compose
+  run "$STACKS" new part --from "$BATS_TEST_TMPDIR/src.yaml" --services web --set IMAGE=zzz:1
+  [ "$status" -eq 0 ]
+  f=$STACKS_ROOT/part/compose.yaml
+  [ "$(yq '.services.web.container_name' "$f")" = part-web ]
+  [ "$(yq '.services.cache | has("container_name")' "$f")" = false ]
+  [ "$(yq '.services.cache.image' "$f")" = redis:7 ]
+  run "$STACKS" new part2 --from "$BATS_TEST_TMPDIR/src.yaml" --services nope --set IMAGE=x
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no service nope"* ]]
+  run "$STACKS" new part3 --services web
+  [ "$status" -eq 2 ]
+  [ ! -e "$STACKS_ROOT/part2" ] && [ ! -e "$STACKS_ROOT/part3" ]
+}
+
+@test "new --from: input anchors are resolved, and the built-in template works too" {
+  cat >"$BATS_TEST_TMPDIR/anch.yaml" <<'EOF'
+x-common: &common
+  restart: always
+services:
+  a:
+    <<: *common
+    image: a:1
+EOF
+  run "$STACKS" new anch --from "$BATS_TEST_TMPDIR/anch.yaml"
+  [ "$status" -eq 0 ]
+  f=$STACKS_ROOT/anch/compose.yaml
+  [ "$(yq '.services.a.restart' "$f")" = always ]
+  [ "$(yq '.services.a.container_name' "$f")" = anch-a ]
+  [ "$(yq '.services.a.read_only' "$f")" = true ]
+}
+
+@test "new --from: bad input, a multi-service template, a missing file" {
+  template
+  run "$STACKS" new f1 --from "$BATS_TEST_TMPDIR/none.yaml"
+  [ "$status" -eq 1 ]
+  printf 'foo: bar\n' >"$BATS_TEST_TMPDIR/notc.yaml"
+  run "$STACKS" new f2 --from "$BATS_TEST_TMPDIR/notc.yaml"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not a compose file"* ]]
+  printf 'services:\n  a:\n    image: a:1\n  b:\n    image: b:1\n' >"$BATS_TEST_TMPDIR/multi.yaml"
+  run "$STACKS" new f3 --from "$BATS_TEST_TMPDIR/multi.yaml" --template "$BATS_TEST_TMPDIR/multi.yaml"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"exactly one"* ]]
+  [ ! -e "$STACKS_ROOT/f1" ] && [ ! -e "$STACKS_ROOT/f2" ] && [ ! -e "$STACKS_ROOT/f3" ]
+}
+
+@test "new: a template with several services is fine without --from" {
+  cat >"$BATS_TEST_TMPDIR/multi.yaml" <<'EOF'
+services:
+  web:
+    image: w:1
+    container_name: {{NAME}}-{{SERVICE}}
+  db:
+    image: d:1
+    container_name: {{NAME}}-{{SERVICE}}
+EOF
+  run "$STACKS" new duo --template "$BATS_TEST_TMPDIR/multi.yaml"
+  [ "$status" -eq 0 ]
+  [ "$(yq '.services.db.container_name' "$STACKS_ROOT/duo/compose.yaml")" = duo-db ]
+}
+
+@test "new: completion offers its flags" {
+  run "$STACKS" __complete new -
+  [[ "$output" == *"--from-stdin"* && "$output" == *"--from"* && "$output" == *"--template"* && "$output" == *"--set"* && "$output" == *"--services"* ]]
 }
 
 @test "edit: no change leaves the file and lints nothing" {
