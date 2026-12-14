@@ -82,7 +82,16 @@ func BuildModel(w *workspace.Workspace, f *facts.Facts, cfg *config.Config, hp *
 	for _, s := range f.Services {
 		allSvc = append(allSvc, s.Stack+"/"+s.Name)
 	}
+	// Stacks that failed to load contribute no facts, so anything that points
+	// into them looks dangling. Reference rules stand down while this is non-empty.
+	var unloaded []string
+	for _, st := range w.Stacks {
+		if st.Resolved == nil {
+			unloaded = append(unloaded, st.Name)
+		}
+	}
 	m.Workspace = map[string]any{
+		"unloaded":      strList(unloaded),
 		"middlewares":   mws,
 		"homepage":      map[string]any{"available": hp.Available, "servers": strList(hp.Servers), "groups": strList(hp.Groups)},
 		"services":      allSvc,

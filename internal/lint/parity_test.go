@@ -451,3 +451,29 @@ services:
 		t.Errorf("owned key flagged\n%s", strings.Join(r.lines, "\n"))
 	}
 }
+
+// New in 0.2.1: a stack that fails to load contributes no facts, so references
+// into it would all look dangling. Those checks stand down and say why, once.
+func TestUnloadedStackSilencesReferences(t *testing.T) {
+	root := t.TempDir()
+	app := `services:
+  app:
+    image: nginx:1.27.0
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.app.rule: Host(` + "`app.example.com`" + `)
+      traefik.http.routers.app.middlewares: sso@docker
+`
+	write(t, filepath.Join(root, "app", "compose.yaml"), app)
+	write(t, filepath.Join(root, "auth", "compose.yaml"), "services:\n  sso:\n    image: x:1.0.0\n    environment:\n      A: 1\n      A: 2\n")
+
+	r := lint(t, root, []string{"workspace", "traefik"}, nil)
+	r.hasnt("ERROR", "app/app", "traefik/middleware-undefined")
+	r.has("WARN", "*", "workspace/unloaded", "stack auth failed to load")
+
+	// Control: auth loads but defines nothing, so the reference really dangles.
+	write(t, filepath.Join(root, "auth", "compose.yaml"), "services:\n  sso:\n    image: x:1.0.0\n")
+	r = lint(t, root, []string{"workspace", "traefik"}, nil)
+	r.has("ERROR", "app/app", "traefik/middleware-undefined", "sso@docker")
+	r.hasnt("WARN", "*", "workspace/unloaded")
+}

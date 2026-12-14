@@ -2,12 +2,22 @@
 # claims, and references that point at nothing.
 ruleset: workspace
 rules:
+  - id: workspace/unloaded
+    level: warn
+    scope: workspace
+    doc: >-
+      A stack failed to load, so it contributes no facts. Cross-stack reference
+      checks (middleware-undefined, refs/unknown-host) stand down rather than blame
+      every stack that points into it; fix the broken stack first.
+    check: workspace.unloaded
+    message: "'stack ' + item + ' failed to load; cross-stack reference checks skipped until it does'"
+
   - id: traefik/middleware-undefined
     level: error
     needs: [traefik]
     doc: A router names a docker-provider middleware that no stack defines (a typo, or a rename that missed a stack).
     check: >-
-      service.traefik.enabled
+      service.traefik.enabled && size(workspace.unloaded) == 0
       ? service.traefik.routers.map(r, r.middlewares.filter(m, m.endsWith("@docker") && !(m in workspace.middlewares)).map(m, r.name + " uses " + m)).flatten()
       : []
     message: "'router ' + item + ', which no stack defines'"
@@ -72,5 +82,6 @@ rules:
       A URL in a label or env value names a bare host (http://wud:3000) that no
       service or container_name in the workspace has. Often a rename that missed a reference.
     check: >-
+      size(workspace.unloaded) > 0 ? [] :
       service.url_hosts.filter(u, !(u.to in workspace.names)).map(u, u.to + " (in " + u.via + ")")
     message: "'URL host ' + item + ' matches no service or container_name in the workspace'"
