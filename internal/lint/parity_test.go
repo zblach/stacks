@@ -477,3 +477,30 @@ func TestUnloadedStackSilencesReferences(t *testing.T) {
 	r.has("ERROR", "app/app", "traefik/middleware-undefined", "sso@docker")
 	r.hasnt("WARN", "*", "workspace/unloaded")
 }
+
+// New in 0.2.1: extra routers may share a service; only a service with no
+// same-named router is flagged.
+func TestRouterServiceNamesAllowsExtraRouters(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "auth", "compose.yaml"), `services:
+  app:
+    image: nginx:1.27.0
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.app.rule: Host(`+"`a.example.com`"+`)
+      traefik.http.routers.app.service: app
+      traefik.http.routers.app-root.rule: Host(`+"`a.example.com`"+`) && Path(`+"`/`"+`)
+      traefik.http.routers.app-root.service: app
+      traefik.http.services.app.loadbalancer.server.port: "80"
+  odd:
+    image: nginx:1.27.0
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.front.rule: Host(`+"`o.example.com`"+`)
+      traefik.http.routers.front.service: back
+      traefik.http.services.back.loadbalancer.server.port: "80"
+`)
+	r := lint(t, root, []string{"traefik"}, nil)
+	r.hasnt("WARN", "auth/app", "traefik/router-service-names")
+	r.has("WARN", "auth/odd", "traefik/router-service-names", "service back has no router of the same name")
+}

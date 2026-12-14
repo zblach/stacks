@@ -53,13 +53,16 @@ rules:
 
   - id: traefik/router-service-names
     level: warn
-    doc: Router and service names match, so labels read as one unit.
+    doc: >-
+      Every Traefik service has a router of the same name, so labels read as one
+      unit. Extra routers (a redirect, a bypass path) may point at a shared service.
     check: >-
-      service.traefik.enabled && size(service.traefik.routers) > 0 && size(service.traefik.services) > 0
-      && service.traefik.routers.map(r, r.name).join(",") != service.traefik.services.map(s, s.name).join(",")
+      service.traefik.enabled && size(service.traefik.routers) > 0
+      ? service.traefik.services.filter(s, !(s.name in service.traefik.routers.map(r, r.name))).map(s, s.name)
+      : []
     message: >-
-      'router names [' + service.traefik.routers.map(r, r.name).join(",") + '] differ from service names ['
-      + service.traefik.services.map(s, s.name).join(",") + ']'
+      'service ' + item + ' has no router of the same name (routers: '
+      + service.traefik.routers.map(r, r.name).join(",") + ')'
 
   - id: traefik/no-middleware
     level: info
