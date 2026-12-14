@@ -134,7 +134,7 @@ func printReport(w io.Writer, label string, fs []lint.Finding, verbose bool) int
 		if f.Level == workspace.Info && !verbose {
 			continue
 		}
-		ui.Level(w, string(f.Level), f.String())
+		ui.PrintLevel(w, uiFindingLevel(f.Level), f.String())
 	}
 	e, wn := lint.Counts(fs)
 	fmt.Fprintf(w, "%s: %d error(s), %d warning(s)\n", label, e, wn)
@@ -153,10 +153,21 @@ func gate(w io.Writer, res *lint.Result, st *workspace.Stack) bool {
 		return true
 	}
 	for _, f := range errs {
-		ui.Level(w, "ERROR", f.String())
+		ui.PrintLevel(w, ui.LevelError, f.String())
 	}
 	fmt.Fprintf(w, "%s: %d lint error(s); fix them or pass --no-lint\n", st.Name, len(errs))
 	return false
+}
+
+func uiFindingLevel(level workspace.Level) ui.Level {
+	switch level {
+	case workspace.Error:
+		return ui.LevelError
+	case workspace.Warn:
+		return ui.LevelWarn
+	default:
+		return ui.LevelInfo
+	}
 }
 
 // forStackAndWorkspace includes cross-stack findings in every stack's gate. A

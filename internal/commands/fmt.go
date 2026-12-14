@@ -104,18 +104,18 @@ func showDiff(w io.Writer, path string, a, b []byte) {
 		FromFile: path, ToFile: path + " (new)", Context: 3,
 	})
 	for _, line := range difflib.SplitLines(d) {
-		lvl := ""
+		lvl := ui.LevelUnset
 		switch {
 		case len(line) > 0 && line[0] == '-' && !isHeader(line):
-			lvl = "ERROR"
+			lvl = ui.LevelError
 		case len(line) > 0 && line[0] == '+' && !isHeader(line):
-			lvl = "ok"
+			lvl = ui.LevelOK
 		}
-		if lvl == "" {
+		if lvl == ui.LevelUnset {
 			fmt.Fprint(w, line)
 			continue
 		}
-		ui.Level(w, lvl, trimNL(line))
+		ui.PrintLevel(w, lvl, trimNL(line))
 	}
 }
 

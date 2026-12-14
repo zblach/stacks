@@ -16,11 +16,34 @@ import (
 	"golang.org/x/term"
 )
 
-// ErrNoTTY: a prompt was needed and there's no terminal to ask on.
-var ErrNoTTY = errors.New("needs a terminal to ask (pass --yes to skip the question)")
+// Error categories form a stacks -> ui -> specific UI error chain.
+var (
+	// ErrStacks is the root category for stacks errors.
+	ErrStacks = errors.New("stacks")
+	// ErrUI identifies errors from interactive UI operations.
+	ErrUI = fmt.Errorf("%w: ui", ErrStacks)
+	// ErrNoTTY means a prompt needs a terminal; pass --yes to skip the question.
+	ErrNoTTY = fmt.Errorf("%w: needs a terminal to ask (pass --yes to skip the question)", ErrUI)
+	// ErrAborted means the user backed out of a prompt. It also matches huh's sentinel.
+	ErrAborted = fmt.Errorf("%w: %w", ErrUI, huh.ErrUserAborted)
+)
 
-// ErrAborted: the user backed out of a prompt.
-var ErrAborted = errors.New("aborted")
+// Level is a supported output severity or result state.
+type Level uint8
+
+const (
+	// LevelUnset is for lines that should be printed without severity styling.
+	LevelUnset Level = iota
+	// LevelInfo, LevelWarn and LevelError are lint severities.
+	LevelInfo
+	LevelWarn
+	LevelError
+	// LevelOK and LevelFailed are command result states.
+	LevelOK
+	LevelFailed
+	// LevelWarnState is a non-failing command result state.
+	LevelWarnState
+)
 
 // Interactive reports whether stdin and stderr are terminals. Tests may override it.
 var Interactive = func() bool {
@@ -80,15 +103,15 @@ var (
 	boldStyle = lipgloss.NewStyle().Bold(true)
 )
 
-// Level colours a line by severity (ERROR, WARN, INFO, or a summary state).
-func Level(w io.Writer, level, line string) {
+// PrintLevel colours a line by supported severity or result state.
+func PrintLevel(w io.Writer, level Level, line string) {
 	st := infoStyle
 	switch level {
-	case "ERROR", "failed":
+	case LevelError, LevelFailed:
 		st = errStyle
-	case "WARN", "warn":
+	case LevelWarn, LevelWarnState:
 		st = warnStyle
-	case "ok":
+	case LevelOK:
 		st = okStyle
 	}
 	lipgloss.Fprintln(w, st.Render(line))

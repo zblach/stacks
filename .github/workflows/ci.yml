@@ -6,6 +6,7 @@ on:
   pull_request:
   schedule:
     - cron: '17 6 * * 1'   # weekly, so new advisories surface without a push
+  workflow_call:
 
 permissions:
   contents: read

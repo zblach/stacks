@@ -100,11 +100,11 @@ func newRules(g *globals) *cobra.Command {
 			bad := 0
 			for _, r := range rs {
 				if r.OK {
-					ui.Level(cmd.OutOrStdout(), "ok", fmt.Sprintf("ok    %s (%s)", r.Rule, r.Kind))
+					ui.PrintLevel(cmd.OutOrStdout(), ui.LevelOK, fmt.Sprintf("ok    %s (%s)", r.Rule, r.Kind))
 					continue
 				}
 				bad++
-				ui.Level(cmd.OutOrStdout(), "ERROR", fmt.Sprintf("FAIL  %s (%s)\n%s", r.Rule, r.Kind, r.Detail))
+				ui.PrintLevel(cmd.OutOrStdout(), ui.LevelError, fmt.Sprintf("FAIL  %s (%s)\n%s", r.Rule, r.Kind, r.Detail))
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%d example(s), %d failed\n", len(rs), bad)
 			if bad > 0 {

@@ -145,14 +145,14 @@ func (r *results) print(w io.Writer) {
 	}
 	ui.Bold(w, "summary:")
 	for _, l := range r.lines {
-		lvl := "failed"
+		lvl := ui.LevelFailed
 		switch l[1] {
 		case "ok", "running":
-			lvl = "ok"
+			lvl = ui.LevelOK
 		case "no containers", "stopped", "starting", "paused", "skipped", "unchanged":
-			lvl = "warn"
+			lvl = ui.LevelWarnState
 		}
-		ui.Level(w, lvl, "  "+l[0]+": "+l[1])
+		ui.PrintLevel(w, lvl, "  "+l[0]+": "+l[1])
 	}
 }
 
