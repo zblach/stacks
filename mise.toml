@@ -1,6 +1,4 @@
-# Runtime tools for stacks, for a clone: `mise install`.
-# Keep in step with .devcontainer/post-create.sh. Dev-only tools (bats,
-# ShellCheck) live in mise.dev.toml. Installing stacks itself is in the README.
+# Building and testing from a clone: `mise install`, then `go test ./...`.
+# Using stacks needs none of this: releases are one static binary (see README).
 [tools]
-yq = "4.54.3"
-gum = "2.0.2"
+go = "1.26"

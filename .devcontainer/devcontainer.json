@@ -1,11 +1,10 @@
 {
   "name": "stacks dev",
-  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "image": "mcr.microsoft.com/devcontainers/go:1.26",
   "features": {
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {}
   },
-  "postCreateCommand": "bash .devcontainer/post-create.sh",
   "customizations": {
-    "vscode": { "extensions": ["timonwong.shellcheck", "jetmartin.bats"] }
+    "vscode": { "extensions": ["golang.go"] }
   }
 }

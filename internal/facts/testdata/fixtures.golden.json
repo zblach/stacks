@@ -1,0 +1,1340 @@
+{
+  "stacks": [
+    {
+      "name": "broken",
+      "dir": "$ROOT/broken",
+      "file": "$ROOT/broken/compose.yaml",
+      "partial": true,
+      "settings": {},
+      "service_settings": {
+        "exempt": {
+          "auth": {
+            "exempt": "native OIDC"
+          }
+        },
+        "exemptnative": {
+          "auth": {
+            "exempt": "native OIDC",
+            "native": "configured in the app's settings UI"
+          }
+        },
+        "exemptoidc": {
+          "auth": {
+            "exempt": "native OIDC"
+          }
+        },
+        "fwdignored": {
+          "lint_ignore": [
+            "traefik/auth-header-trust"
+          ]
+        },
+        "fwdproxy": {
+          "auth": {
+            "exempt": "has its own login"
+          }
+        },
+        "ignored": {
+          "lint_ignore": [
+            "traefik/published-port",
+            "nosuch/rule"
+          ]
+        }
+      },
+      "services": [
+        "nolabels",
+        "floating",
+        "latest",
+        "badregex",
+        "unanchored",
+        "routed",
+        "db",
+        "norouter",
+        "noentry",
+        "netless",
+        "multinet",
+        "hpreq",
+        "hpserver",
+        "hpctr",
+        "hrefmm",
+        "digested",
+        "smpublic",
+        "smnoport",
+        "sminternal",
+        "smcanary",
+        "ungated",
+        "gated",
+        "exempt",
+        "fwdproxy",
+        "fwdgated",
+        "ignored",
+        "fwdignored",
+        "exemptoidc",
+        "exemptnative",
+        "fwdauth",
+        "fwdauthok"
+      ],
+      "diagnostics": [
+        {
+          "level": "ERROR",
+          "rule": "compose/resolve",
+          "stack": "broken",
+          "service": "ungated",
+          "pos": {
+            "line": 157,
+            "col": 3
+          },
+          "message": "service \"ungated\" has neither an image nor a build context (nor do gated, exempt, fwdproxy, fwdgated, ignored, fwdignored, exemptoidc, exemptnative, fwdauth, fwdauthok)"
+        }
+      ]
+    },
+    {
+      "name": "homepage",
+      "dir": "$ROOT/homepage",
+      "file": "$ROOT/homepage/compose.yaml",
+      "settings": {},
+      "services": [
+        "app",
+        "socket-proxy"
+      ]
+    },
+    {
+      "name": "insecure",
+      "dir": "$ROOT/insecure",
+      "file": "$ROOT/insecure/compose.yaml",
+      "settings": {},
+      "services": [
+        "priv",
+        "untagged",
+        "floating",
+        "direct",
+        "directlong",
+        "proxy",
+        "proxymap",
+        "unguarded",
+        "unguardedmap",
+        "literals",
+        "literalmap",
+        "hardened"
+      ],
+      "diagnostics": [
+        {
+          "level": "WARN",
+          "rule": "compose/unset-variable",
+          "stack": "insecure",
+          "pos": {
+            "line": 62,
+            "col": 13
+          },
+          "message": "PASS is not set; Compose uses an empty string"
+        },
+        {
+          "level": "WARN",
+          "rule": "compose/unset-variable",
+          "stack": "insecure",
+          "pos": {
+            "line": 52,
+            "col": 15
+          },
+          "message": "TOKEN is not set; Compose uses an empty string"
+        }
+      ]
+    },
+    {
+      "name": "invalid",
+      "dir": "$ROOT/invalid",
+      "file": "$ROOT/invalid/compose.yaml",
+      "settings": {},
+      "services": null,
+      "diagnostics": [
+        {
+          "level": "ERROR",
+          "rule": "yaml/parse",
+          "stack": "invalid",
+          "pos": {
+            "line": 1
+          },
+          "message": "yaml: line 1: did not find expected key"
+        }
+      ]
+    },
+    {
+      "name": "webapp",
+      "dir": "$ROOT/webapp",
+      "file": "$ROOT/webapp/compose.yaml",
+      "partial": true,
+      "settings": {},
+      "services": [
+        "app",
+        "postgres"
+      ],
+      "diagnostics": [
+        {
+          "level": "ERROR",
+          "rule": "compose/resolve",
+          "stack": "webapp",
+          "pos": {
+            "line": 0
+          },
+          "message": "env file $ROOT/webapp/.env not found: stat $ROOT/webapp/.env: no such file or directory"
+        }
+      ]
+    }
+  ],
+  "facts": {
+    "services": [
+      {
+        "stack": "broken",
+        "name": "nolabels",
+        "pos": {
+          "line": 2,
+          "col": 3
+        },
+        "image": "example/plain:1.2.3"
+      },
+      {
+        "stack": "broken",
+        "name": "floating",
+        "pos": {
+          "line": 4,
+          "col": 3
+        },
+        "image": "example/float:stable",
+        "watch": {
+          "watch": true,
+          "watch_set": true
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "latest",
+        "pos": {
+          "line": 8,
+          "col": 3
+        },
+        "image": "example/latest",
+        "watch": {
+          "watch": true,
+          "watch_set": true,
+          "digest": true
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "badregex",
+        "pos": {
+          "line": 13,
+          "col": 3
+        },
+        "image": "example/thing:4.2.0",
+        "watch": {
+          "watch": true,
+          "watch_set": true,
+          "tag_include": "^3\\.\\d+\\.\\d+$$"
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "unanchored",
+        "pos": {
+          "line": 18,
+          "col": 3
+        },
+        "image": "example/un:2.0.0",
+        "watch": {
+          "watch": true,
+          "watch_set": true,
+          "tag_include": "2\\.\\d+"
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "routed",
+        "pos": {
+          "line": 23,
+          "col": 3
+        },
+        "image": "example/routed:1.0.0",
+        "ports": [
+          {
+            "published": "8080",
+            "target": 80,
+            "protocol": "tcp"
+          }
+        ],
+        "traefik": {
+          "enabled": true,
+          "network": "edge",
+          "routers": [
+            {
+              "name": "r1",
+              "pos": {
+                "line": 33,
+                "col": 9
+              },
+              "entrypoints": [
+                "web"
+              ],
+              "service": "s1",
+              "service_inferred": true
+            }
+          ],
+          "services": [
+            {
+              "name": "s1",
+              "port": "80"
+            }
+          ]
+        },
+        "watch": {
+          "watch": true,
+          "watch_set": true,
+          "tag_include": "^1\\.\\d+\\.\\d+$$"
+        },
+        "tile": {
+          "group": "Nope",
+          "server": "ghost-docker",
+          "container": "wrong-name"
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "db",
+        "pos": {
+          "line": 38,
+          "col": 3
+        },
+        "image": "example/db:5.0.0",
+        "watch": {
+          "watch": true,
+          "watch_set": true,
+          "tag_include": "^5\\.\\d+\\.\\d+$$"
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "norouter",
+        "pos": {
+          "line": 44,
+          "col": 3
+        },
+        "image": "example/nr:1.0.0",
+        "traefik": {
+          "enabled": true
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "noentry",
+        "pos": {
+          "line": 48,
+          "col": 3
+        },
+        "image": "example/ne:1.0.0",
+        "traefik": {
+          "enabled": true,
+          "routers": [
+            {
+              "name": "ne",
+              "pos": {
+                "line": 52,
+                "col": 9
+              },
+              "rule": "Host(`ne.example.com`)",
+              "hosts": [
+                "ne.example.com"
+              ],
+              "service": "ne",
+              "service_inferred": true
+            }
+          ],
+          "services": [
+            {
+              "name": "ne",
+              "port": "80"
+            }
+          ]
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "netless",
+        "pos": {
+          "line": 54,
+          "col": 3
+        },
+        "image": "example/nl:1.0.0",
+        "traefik": {
+          "enabled": true,
+          "network": "elsewhere",
+          "routers": [
+            {
+              "name": "nl",
+              "pos": {
+                "line": 60,
+                "col": 9
+              },
+              "rule": "Host(`nl.example.com`)",
+              "hosts": [
+                "nl.example.com"
+              ],
+              "entrypoints": [
+                "web"
+              ],
+              "service": "nl",
+              "service_inferred": true
+            }
+          ],
+          "services": [
+            {
+              "name": "nl",
+              "port": "80"
+            }
+          ]
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "multinet",
+        "pos": {
+          "line": 62,
+          "col": 3
+        },
+        "image": "example/mn:1.0.0",
+        "traefik": {
+          "enabled": true,
+          "routers": [
+            {
+              "name": "mn",
+              "pos": {
+                "line": 68,
+                "col": 9
+              },
+              "rule": "Host(`mn.example.com`)",
+              "hosts": [
+                "mn.example.com"
+              ],
+              "entrypoints": [
+                "web"
+              ],
+              "middlewares": [
+                {
+                  "name": "auth",
+                  "provider": "docker"
+                }
+              ],
+              "service": "mn",
+              "service_inferred": true
+            }
+          ],
+          "services": [
+            {
+              "name": "mn",
+              "port": "80"
+            }
+          ]
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "hpreq",
+        "pos": {
+          "line": 71,
+          "col": 3
+        },
+        "image": "example/hr:1.0.0",
+        "tile": {
+          "icon": "mdi-help"
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "hpserver",
+        "pos": {
+          "line": 75,
+          "col": 3
+        },
+        "container_name": "hs",
+        "image": "example/hs:1.0.0",
+        "tile": {
+          "group": "Apps",
+          "name": "HS",
+          "server": "my-docker"
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "hpctr",
+        "pos": {
+          "line": 82,
+          "col": 3
+        },
+        "container_name": "hc",
+        "image": "example/hc:1.0.0",
+        "tile": {
+          "group": "Apps",
+          "name": "HC",
+          "container": "hc"
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "hrefmm",
+        "pos": {
+          "line": 89,
+          "col": 3
+        },
+        "container_name": "hm",
+        "image": "example/hm:1.0.0",
+        "traefik": {
+          "enabled": true,
+          "routers": [
+            {
+              "name": "hm",
+              "pos": {
+                "line": 95,
+                "col": 9
+              },
+              "rule": "Host(`a.example.com`)",
+              "hosts": [
+                "a.example.com"
+              ],
+              "entrypoints": [
+                "web"
+              ],
+              "service": "hm",
+              "service_inferred": true
+            }
+          ],
+          "services": [
+            {
+              "name": "hm",
+              "port": "80"
+            }
+          ]
+        },
+        "tile": {
+          "group": "Apps",
+          "name": "HM",
+          "href": "https://b.example.com"
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "digested",
+        "pos": {
+          "line": 100,
+          "col": 3
+        },
+        "image": "example/digested:2.1",
+        "watch": {
+          "watch": true,
+          "watch_set": true,
+          "digest": true
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "smpublic",
+        "pos": {
+          "line": 105,
+          "col": 3
+        },
+        "container_name": "sp",
+        "image": "example/sp:1.0.0",
+        "traefik": {
+          "enabled": true,
+          "routers": [
+            {
+              "name": "sp",
+              "pos": {
+                "line": 111,
+                "col": 9
+              },
+              "rule": "Host(`sp.example.com`)",
+              "hosts": [
+                "sp.example.com"
+              ],
+              "entrypoints": [
+                "web"
+              ],
+              "service": "sp",
+              "service_inferred": true
+            }
+          ],
+          "services": [
+            {
+              "name": "sp",
+              "port": "8080"
+            }
+          ]
+        },
+        "tile": {
+          "group": "Apps",
+          "name": "SP",
+          "site_monitor": "https://sp.example.com/health",
+          "server": "my-docker",
+          "container": "sp"
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "smnoport",
+        "pos": {
+          "line": 118,
+          "col": 3
+        },
+        "container_name": "sn",
+        "image": "example/sn:1.0.0",
+        "traefik": {
+          "enabled": true,
+          "routers": [
+            {
+              "name": "sn",
+              "pos": {
+                "line": 124,
+                "col": 9
+              },
+              "rule": "Host(`sn.example.com`)",
+              "hosts": [
+                "sn.example.com"
+              ],
+              "entrypoints": [
+                "web"
+              ]
+            }
+          ]
+        },
+        "tile": {
+          "group": "Apps",
+          "name": "SN",
+          "site_monitor": "https://SN.example.com",
+          "server": "my-docker",
+          "container": "sn"
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "sminternal",
+        "pos": {
+          "line": 130,
+          "col": 3
+        },
+        "container_name": "si",
+        "image": "example/si:1.0.0",
+        "traefik": {
+          "enabled": true,
+          "routers": [
+            {
+              "name": "si",
+              "pos": {
+                "line": 136,
+                "col": 9
+              },
+              "rule": "Host(`si.example.com`)",
+              "hosts": [
+                "si.example.com"
+              ],
+              "entrypoints": [
+                "web"
+              ],
+              "service": "si",
+              "service_inferred": true
+            }
+          ],
+          "services": [
+            {
+              "name": "si",
+              "port": "8080"
+            }
+          ]
+        },
+        "tile": {
+          "group": "Apps",
+          "name": "SI",
+          "site_monitor": "http://si:8080",
+          "server": "my-docker",
+          "container": "si"
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "smcanary",
+        "pos": {
+          "line": 143,
+          "col": 3
+        },
+        "container_name": "sc",
+        "image": "example/sc:1.0.0",
+        "traefik": {
+          "enabled": true,
+          "routers": [
+            {
+              "name": "sc",
+              "pos": {
+                "line": 149,
+                "col": 9
+              },
+              "rule": "Host(`sc.example.com`)",
+              "hosts": [
+                "sc.example.com"
+              ],
+              "entrypoints": [
+                "web"
+              ],
+              "service": "sc",
+              "service_inferred": true
+            }
+          ],
+          "services": [
+            {
+              "name": "sc",
+              "port": "8080"
+            }
+          ]
+        },
+        "tile": {
+          "group": "Apps",
+          "name": "SC",
+          "site_monitor": "https://status.example.org",
+          "server": "my-docker",
+          "container": "sc"
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "ungated",
+        "pos": {
+          "line": 157,
+          "col": 3
+        },
+        "traefik": {
+          "enabled": true,
+          "routers": [
+            {
+              "name": "ungated",
+              "pos": {
+                "line": 161,
+                "col": 9
+              },
+              "rule": "Host(`ungated.example.com`)",
+              "hosts": [
+                "ungated.example.com"
+              ],
+              "entrypoints": [
+                "web"
+              ],
+              "middlewares": [
+                {
+                  "name": "ratelimit",
+                  "provider": "docker"
+                }
+              ],
+              "service": "ungated",
+              "service_inferred": true
+            }
+          ],
+          "services": [
+            {
+              "name": "ungated",
+              "port": "80"
+            }
+          ]
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "gated",
+        "pos": {
+          "line": 164,
+          "col": 3
+        },
+        "traefik": {
+          "enabled": true,
+          "routers": [
+            {
+              "name": "gated",
+              "pos": {
+                "line": 168,
+                "col": 9
+              },
+              "rule": "Host(`gated.example.com`)",
+              "hosts": [
+                "gated.example.com"
+              ],
+              "entrypoints": [
+                "web"
+              ],
+              "middlewares": [
+                {
+                  "name": "ratelimit",
+                  "provider": "docker"
+                },
+                {
+                  "name": "sso",
+                  "provider": "docker"
+                }
+              ],
+              "service": "gated",
+              "service_inferred": true
+            }
+          ],
+          "services": [
+            {
+              "name": "gated",
+              "port": "80"
+            }
+          ]
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "exempt",
+        "pos": {
+          "line": 171,
+          "col": 3
+        },
+        "traefik": {
+          "enabled": true,
+          "routers": [
+            {
+              "name": "exempt",
+              "pos": {
+                "line": 178,
+                "col": 9
+              },
+              "rule": "Host(`exempt.example.com`)",
+              "hosts": [
+                "exempt.example.com"
+              ],
+              "entrypoints": [
+                "web"
+              ],
+              "service": "exempt",
+              "service_inferred": true
+            }
+          ],
+          "services": [
+            {
+              "name": "exempt",
+              "port": "80"
+            }
+          ]
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "fwdproxy",
+        "pos": {
+          "line": 180,
+          "col": 3
+        },
+        "traefik": {
+          "enabled": true,
+          "routers": [
+            {
+              "name": "fwdproxy",
+              "pos": {
+                "line": 189,
+                "col": 9
+              },
+              "rule": "Host(`fwdproxy.example.com`)",
+              "hosts": [
+                "fwdproxy.example.com"
+              ],
+              "entrypoints": [
+                "web"
+              ],
+              "service": "fwdproxy",
+              "service_inferred": true
+            }
+          ],
+          "services": [
+            {
+              "name": "fwdproxy",
+              "port": "80"
+            }
+          ]
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "fwdgated",
+        "pos": {
+          "line": 191,
+          "col": 3
+        },
+        "traefik": {
+          "enabled": true,
+          "routers": [
+            {
+              "name": "fwdgated",
+              "pos": {
+                "line": 197,
+                "col": 9
+              },
+              "rule": "Host(`fwdgated.example.com`)",
+              "hosts": [
+                "fwdgated.example.com"
+              ],
+              "entrypoints": [
+                "web"
+              ],
+              "middlewares": [
+                {
+                  "name": "sso",
+                  "provider": "docker"
+                }
+              ],
+              "service": "fwdgated",
+              "service_inferred": true
+            }
+          ],
+          "services": [
+            {
+              "name": "fwdgated",
+              "port": "80"
+            }
+          ]
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "ignored",
+        "pos": {
+          "line": 201,
+          "col": 3
+        },
+        "ports": [
+          {
+            "published": "6881",
+            "target": 6881,
+            "protocol": "tcp"
+          }
+        ],
+        "traefik": {
+          "enabled": true,
+          "routers": [
+            {
+              "name": "ignored",
+              "pos": {
+                "line": 210,
+                "col": 9
+              },
+              "rule": "Host(`ignored.example.com`)",
+              "hosts": [
+                "ignored.example.com"
+              ],
+              "entrypoints": [
+                "web"
+              ],
+              "service": "ignored",
+              "service_inferred": true
+            }
+          ],
+          "services": [
+            {
+              "name": "ignored",
+              "port": "80"
+            }
+          ]
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "fwdignored",
+        "pos": {
+          "line": 212,
+          "col": 3
+        },
+        "traefik": {
+          "enabled": true,
+          "routers": [
+            {
+              "name": "fwdignored",
+              "pos": {
+                "line": 221,
+                "col": 9
+              },
+              "rule": "Host(`fwdignored.example.com`)",
+              "hosts": [
+                "fwdignored.example.com"
+              ],
+              "entrypoints": [
+                "web"
+              ],
+              "service": "fwdignored",
+              "service_inferred": true
+            }
+          ],
+          "services": [
+            {
+              "name": "fwdignored",
+              "port": "80"
+            }
+          ]
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "exemptoidc",
+        "pos": {
+          "line": 224,
+          "col": 3
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "exemptnative",
+        "pos": {
+          "line": 230,
+          "col": 3
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "fwdauth",
+        "pos": {
+          "line": 235,
+          "col": 3
+        },
+        "traefik": {
+          "enabled": false,
+          "middlewares": [
+            {
+              "ref": {
+                "name": "sso",
+                "provider": "docker"
+              },
+              "kind": "forwardAuth",
+              "stack": "broken",
+              "service": "fwdauth",
+              "pos": {
+                "line": 237,
+                "col": 9
+              },
+              "options": {
+                "address": "http://sso:3000/auth"
+              },
+              "address": "http://sso:3000/auth"
+            }
+          ]
+        }
+      },
+      {
+        "stack": "broken",
+        "name": "fwdauthok",
+        "pos": {
+          "line": 238,
+          "col": 3
+        },
+        "traefik": {
+          "enabled": false,
+          "middlewares": [
+            {
+              "ref": {
+                "name": "sso2",
+                "provider": "docker"
+              },
+              "kind": "forwardAuth",
+              "stack": "broken",
+              "service": "fwdauthok",
+              "pos": {
+                "line": 241,
+                "col": 9
+              },
+              "options": {
+                "address": "http://sso:3000/auth",
+                "authresponseheaders": "Remote-User"
+              },
+              "address": "http://sso:3000/auth",
+              "response_headers": [
+                "Remote-User"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "stack": "homepage",
+        "name": "app",
+        "pos": {
+          "line": 4,
+          "col": 3
+        },
+        "container_name": "homepage-app",
+        "image": "example/dashboard:1.0.0",
+        "traefik": {
+          "enabled": true,
+          "network": "traefik_proxy",
+          "routers": [
+            {
+              "name": "home-example",
+              "pos": {
+                "line": 21,
+                "col": 9
+              },
+              "rule": "Host(`home.example.com`)",
+              "hosts": [
+                "home.example.com"
+              ],
+              "entrypoints": [
+                "web"
+              ],
+              "service": "home-example",
+              "service_inferred": true
+            }
+          ],
+          "services": [
+            {
+              "name": "home-example",
+              "port": "3000"
+            }
+          ]
+        },
+        "watch": {
+          "watch": true,
+          "watch_set": true,
+          "tag_include": "^1\\.\\d+\\.\\d+$"
+        }
+      },
+      {
+        "stack": "homepage",
+        "name": "socket-proxy",
+        "pos": {
+          "line": 24,
+          "col": 3
+        },
+        "image": "example/docker-socket-proxy:1.0",
+        "watch": {
+          "watch": true,
+          "watch_set": true,
+          "digest": true
+        }
+      },
+      {
+        "stack": "insecure",
+        "name": "priv",
+        "pos": {
+          "line": 4,
+          "col": 3
+        },
+        "image": "example/priv:latest"
+      },
+      {
+        "stack": "insecure",
+        "name": "untagged",
+        "pos": {
+          "line": 8,
+          "col": 3
+        },
+        "image": "example/untagged"
+      },
+      {
+        "stack": "insecure",
+        "name": "floating",
+        "pos": {
+          "line": 10,
+          "col": 3
+        },
+        "image": "example/floating:18"
+      },
+      {
+        "stack": "insecure",
+        "name": "direct",
+        "pos": {
+          "line": 14,
+          "col": 3
+        },
+        "image": "example/direct:1.0.0"
+      },
+      {
+        "stack": "insecure",
+        "name": "directlong",
+        "pos": {
+          "line": 21,
+          "col": 3
+        },
+        "image": "example/directlong:1.0.0"
+      },
+      {
+        "stack": "insecure",
+        "name": "proxy",
+        "pos": {
+          "line": 29,
+          "col": 3
+        },
+        "image": "example/docker-socket-proxy:1.0"
+      },
+      {
+        "stack": "insecure",
+        "name": "proxymap",
+        "pos": {
+          "line": 38,
+          "col": 3
+        },
+        "image": "example/docker-socket-proxy:1.0"
+      },
+      {
+        "stack": "insecure",
+        "name": "unguarded",
+        "pos": {
+          "line": 47,
+          "col": 3
+        },
+        "image": "example/unguarded:1.0.0"
+      },
+      {
+        "stack": "insecure",
+        "name": "unguardedmap",
+        "pos": {
+          "line": 57,
+          "col": 3
+        },
+        "image": "example/unguardedmap:1.0.0"
+      },
+      {
+        "stack": "insecure",
+        "name": "literals",
+        "pos": {
+          "line": 64,
+          "col": 3
+        },
+        "image": "example/literals:1.0.0"
+      },
+      {
+        "stack": "insecure",
+        "name": "literalmap",
+        "pos": {
+          "line": 76,
+          "col": 3
+        },
+        "image": "example/literalmap:1.0.0"
+      },
+      {
+        "stack": "insecure",
+        "name": "hardened",
+        "pos": {
+          "line": 84,
+          "col": 3
+        },
+        "image": "example/docker-socket-proxy:1.0"
+      },
+      {
+        "stack": "webapp",
+        "name": "app",
+        "pos": {
+          "line": 4,
+          "col": 3
+        },
+        "container_name": "webapp-app",
+        "image": "ghcr.io/example/webapp:3.11.0",
+        "traefik": {
+          "enabled": true,
+          "network": "traefik_proxy",
+          "routers": [
+            {
+              "name": "app-example",
+              "pos": {
+                "line": 30,
+                "col": 9
+              },
+              "rule": "Host(`app.example.com`)",
+              "hosts": [
+                "app.example.com"
+              ],
+              "entrypoints": [
+                "web"
+              ],
+              "service": "app-example",
+              "service_inferred": true
+            }
+          ],
+          "services": [
+            {
+              "name": "app-example",
+              "port": "3000"
+            }
+          ]
+        },
+        "watch": {
+          "watch": true,
+          "watch_set": true,
+          "tag_include": "^3\\.\\d+\\.\\d+$$"
+        },
+        "tile": {
+          "group": "Apps",
+          "name": "WebApp",
+          "icon": "mdi-web",
+          "description": "Web app",
+          "href": "https://app.example.com",
+          "site_monitor": "http://webapp-app:3000",
+          "server": "my-docker",
+          "container": "webapp-app"
+        }
+      },
+      {
+        "stack": "webapp",
+        "name": "postgres",
+        "pos": {
+          "line": 41,
+          "col": 3
+        },
+        "container_name": "webapp-db",
+        "image": "postgres:18",
+        "watch": {
+          "watch": true,
+          "watch_set": true,
+          "digest": true
+        },
+        "tile": {
+          "group": "Infra",
+          "name": "WebApp DB",
+          "icon": "mdi-database",
+          "description": "Postgres",
+          "server": "my-docker",
+          "container": "webapp-db"
+        }
+      }
+    ],
+    "middlewares": {
+      "sso2@docker": {
+        "ref": {
+          "name": "sso2",
+          "provider": "docker"
+        },
+        "kind": "forwardAuth",
+        "stack": "broken",
+        "service": "fwdauthok",
+        "pos": {
+          "line": 241,
+          "col": 9
+        },
+        "options": {
+          "address": "http://sso:3000/auth",
+          "authresponseheaders": "Remote-User"
+        },
+        "address": "http://sso:3000/auth",
+        "response_headers": [
+          "Remote-User"
+        ]
+      },
+      "sso@docker": {
+        "ref": {
+          "name": "sso",
+          "provider": "docker"
+        },
+        "kind": "forwardAuth",
+        "stack": "broken",
+        "service": "fwdauth",
+        "pos": {
+          "line": 237,
+          "col": 9
+        },
+        "options": {
+          "address": "http://sso:3000/auth"
+        },
+        "address": "http://sso:3000/auth"
+      }
+    }
+  }
+}

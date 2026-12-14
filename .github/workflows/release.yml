@@ -1,8 +1,8 @@
 name: release
 
-# Push a tag like v0.1.0 to publish a release. The tarball holds `stacks` and
-# `rules/` side by side at its top level, which is what the script (and mise's
-# github: backend) expects. The tag is stamped into the script as its version. The asset is attested, so mise can verify it.
+# Push a tag like v0.2.0 to publish a release: one static binary per OS and
+# architecture, as stacks_<version>_<os>_<arch>.tar.gz (the names mise's github:
+# backend picks by), plus checksums. Every asset is attested, so mise can verify it.
 on:
   push:
     tags: ['v*']
@@ -17,16 +17,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Build tarball
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Test
+        run: go test ./...
+      - name: Build
         run: |
           version=${GITHUB_REF_NAME#v}
-          # stamp the release version into the script, and fail if the stamp did not take
-          sed -i "s/^VERSION=dev$/VERSION=${version}/" stacks
-          grep -qx "VERSION=${version}" stacks
-          ./stacks --version
           mkdir dist
-          tar -czf "dist/stacks-${version}.tar.gz" stacks rules LICENSE README.md
-          tar -tzvf "dist/stacks-${version}.tar.gz"
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os=${target%/*} arch=${target#*/}
+            out=build/${os}_${arch}
+            mkdir -p "$out"
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w -X main.stamped=${version}" -o "$out/stacks" ./cmd/stacks
+            cp LICENSE README.md "$out/"
+            tar -czf "dist/stacks_${version}_${os}_${arch}.tar.gz" -C "$out" stacks LICENSE README.md
+          done
+          # the stamp must have taken
+          build/linux_amd64/stacks --version | grep -qx "stacks ${version}"
+          (cd dist && sha256sum *.tar.gz > checksums.txt)
+          ls -l dist
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v4
         with:
@@ -34,4 +46,4 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz --verify-tag --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes

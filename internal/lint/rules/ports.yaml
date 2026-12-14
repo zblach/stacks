@@ -1,0 +1,16 @@
+# Published host ports. HTTP belongs behind the proxy; anything published directly
+# is declared with a reason in x-stacks.ports ("6881": bittorrent peers).
+ruleset: ports
+x-stacks: [ports]
+rules:
+  - id: ports/undeclared
+    level: error
+    doc: >-
+      A published host port bypasses the proxy and its auth. Declare direct, non-HTTP
+      ports in x-stacks.ports with a reason; route HTTP through Traefik instead.
+    check: service.ports.filter(p, p.reason == "")
+    message: >-
+      'publishes host port ' + item.published + ' (' + string(item.target) + '/' + item.protocol
+      + ') without a reason; route HTTP through the proxy, or declare it: x-stacks.ports: {"'
+      + item.published + '": <reason>}'
+    at: '["ports"]'

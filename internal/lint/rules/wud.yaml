@@ -1,0 +1,67 @@
+# What's Up Docker: every service with an image is watched, and its tag filter fits
+# its own tag, so WUD reports updates you can take and not majors you can't.
+ruleset: wud
+rules:
+  - id: wud/watch
+    level: error
+    doc: Every service with an image carries wud.watch=true.
+    check: service.image.present && service.spec.labels[?"wud.watch"].orValue("") != "true"
+    message: "'wud.watch=true is missing'"
+    examples:
+      fires: |
+        image: nginx:1.27.0
+      passes: |
+        image: nginx:1.27.0
+        labels: [wud.watch=true, "wud.tag.include=^1\\.\\d+\\.\\d+$$"]
+
+  - id: wud/tag-latest
+    level: warn
+    doc: An image without a tag, or on :latest, has nothing to compare an update against.
+    check: service.image.present && service.image.tag == "latest"
+    message: "'image has no tag or uses :latest'"
+
+  - id: wud/tag-include-missing
+    level: warn
+    doc: A pinned version needs wud.tag.include, or WUD offers every new major.
+    check: >-
+      service.image.present && service.image.semver
+      && !("wud.tag.include" in service.spec.labels)
+      && service.spec.labels[?"wud.watch.digest"].orValue("") != "true"
+    message: "'pinned tag ' + service.image.tag + ' but no wud.tag.include, majors will show up'"
+    at: '["image"]'
+
+  - id: wud/tag-include-missing
+    level: info
+    doc: With wud.watch.digest=true a missing tag filter is covered, but pinning a version is still better.
+    check: >-
+      service.image.present && service.image.semver
+      && !("wud.tag.include" in service.spec.labels)
+      && service.spec.labels[?"wud.watch.digest"].orValue("") == "true"
+    message: "'pinned tag ' + service.image.tag + ' has no wud.tag.include; digest watch covers it, but pinning a version is still better'"
+
+  - id: wud/digest-missing
+    level: error
+    doc: A floating tag (stable, pg18) only changes by digest, so WUD must watch the digest.
+    check: >-
+      service.image.present && !service.image.semver && service.image.tag != "latest"
+      && service.spec.labels[?"wud.watch.digest"].orValue("") != "true"
+    message: "'floating tag ' + service.image.tag + ' needs wud.watch.digest=true'"
+    at: '["image"]'
+
+  - id: wud/tag-include
+    level: error
+    doc: wud.tag.include must match the service's own tag, or WUD never reports anything.
+    check: >-
+      service.image.present && "wud.tag.include" in service.spec.labels
+      && !re(service.image.tag, service.spec.labels["wud.tag.include"])
+    message: "'/' + service.spec.labels['wud.tag.include'] + '/ misses own tag ' + service.image.tag"
+    at: '["labels", "wud.tag.include"]'
+
+  - id: wud/tag-include-unanchored
+    level: warn
+    doc: An unanchored filter matches more than it says (2\.\d+ also matches 12.0).
+    check: >-
+      service.image.present && "wud.tag.include" in service.spec.labels
+      && !re(service.spec.labels["wud.tag.include"], "^\\^.*\\$$")
+    message: "'/' + service.spec.labels['wud.tag.include'] + '/ should be anchored ^...$'"
+    at: '["labels", "wud.tag.include"]'
