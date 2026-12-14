@@ -18,6 +18,9 @@
 #:                               applied to each service (--from, --from-stdin)
 #:   edit <name>                 edit a stack's compose file in $VISUAL / $EDITOR (else vi),
 #:                               lint it before saving (like visudo)
+#:   disable | enable <name>...  set or clear x-stacks.disabled in the compose file; 'all'
+#:                               and the stack picker skip disabled stacks (naming one
+#:                               still works, with a warning). Neither starts nor stops it
 #:   lint                        check stacks against the rulesets
 #:   fmt                         normalize and sort compose labels (asks first)
 #:   completion bash             print the bash completion script
@@ -38,7 +41,7 @@
 #:   -h, --help      show this help
 #:   -V, --version   show the version
 #:
-#: With no action, pick one with gum. lint and status default to all stacks;
+#: With no action, pick one with gum. lint and status default to all enabled stacks;
 #: lint also takes stack/service. Other actions ask which stacks, or take 'all'.
 #:
 #: Environment:
@@ -112,6 +115,46 @@ list_stacks() {
   done
 }
 
+# stack_disabled NAME: true when the stack's compose file sets x-stacks.disabled: true.
+stack_disabled() {
+  local f
+  f=$(cd "$root/$1" 2>/dev/null && compose_file) || return 1
+  yq -e '."x-stacks".disabled == true' "$root/$1/$f" >/dev/null 2>&1
+}
+
+# do_toggle disable|enable NAME...: set or clear x-stacks.disabled. A new x-stacks block
+# is added as text at the top (and removed the same way), so the file keeps its layout.
+do_toggle() {
+  local mode=$1 name f n rc=0
+  shift
+  [ $# -gt 0 ] || { echo "usage: stacks $mode <name>..." >&2; return 2; }
+  for name in "$@"; do
+    case $name in -* | */* | .* | "") echo "invalid stack name: $name" >&2; rc=2; continue;; esac
+    f=$(cd "$root/$name" 2>/dev/null && compose_file) || { echo "no stack named $name in $root" >&2; rc=1; continue; }
+    f=$root/$name/$f
+    yq -e '.' "$f" >/dev/null 2>&1 || { echo "$name: $f does not parse" >&2; rc=1; continue; }
+    if [ "$mode" = disable ]; then
+      if stack_disabled "$name"; then echo "$name: already disabled"; continue; fi
+      if yq -e 'has("x-stacks")' "$f" >/dev/null 2>&1; then
+        yq -i '."x-stacks".disabled = true' "$f" || { rc=1; continue; }
+      else   # prepend as text, so the rest of the file keeps its exact layout
+        { { printf 'x-stacks:\n  disabled: true\n\n'; cat "$f"; } >"$f.tmp" && mv -f "$f.tmp" "$f"; } || { rc=1; continue; }
+      fi
+      echo "$name: disabled"
+    else
+      if ! stack_disabled "$name"; then echo "$name: already enabled"; continue; fi
+      if [ "$(head -n 2 "$f")" = $'x-stacks:\n  disabled: true' ] && [ "$(yq '."x-stacks" | length' "$f")" = 1 ]; then
+        n=3; [ -n "$(sed -n 3p "$f")" ] || n=4
+        { tail -n +$n "$f" >"$f.tmp" && mv -f "$f.tmp" "$f"; } || { rc=1; continue; }
+      else
+        yq -i 'del(."x-stacks".disabled)' "$f" || { rc=1; continue; }
+      fi
+      echo "$name: enabled"
+    fi
+  done
+  return $rc
+}
+
 # ---- tables -----------------------------------------------------------------
 
 # print_table HEADER...: TSV rows on stdin, rendered as one table by gum (so columns
@@ -133,6 +176,51 @@ hp_env() {
     HP_AVAILABLE=1
   fi
   export HP_AVAILABLE HP_SERVERS HP_GROUPS
+}
+
+# lint_ignores NORMALIZED_COMPOSE: filter findings on stdin through x-stacks.lint.ignore
+# (rule ids), set on a service or for the whole stack. A suppressed finding becomes
+# "INFO lint/ignored", an unknown id a "WARN lint/ignore-unknown". traefik/auth-header-trust
+# cannot be ignored.
+lint_ignores() {
+  local norm=$1 map line rest rule svc ids id known
+  # One "service|,id,id," line per service with x-stacks.lint.ignore (a list or a
+  # comma string); the stack-level x-stacks.lint.ignore applies to every service
+  # and to stack-level findings, as service "*".
+  map=$(yq '(
+      [.services | to_entries | .[] | select(.value."x-stacks".lint.ignore != null)
+        | {"s": .key, "i": .value."x-stacks".lint.ignore}]
+      + [select(."x-stacks".lint.ignore != null) | {"s": "*", "i": ."x-stacks".lint.ignore}]
+    ) | .[] | .s + "|," + ((.i | select(kind == "seq") | join(",")) // .i) + ","' <<<"$norm" 2>/dev/null) || map=
+  map=${map// /}
+  ignore_ids() {
+    local l all=
+    while IFS= read -r l; do
+      { [ "${l%%|*}" = "$1" ] || [ "${l%%|*}" = '*' ]; } && all+=${l#*|}
+    done <<<"$map"
+    echo "$all"
+  }
+  if [ -n "$map" ]; then
+    known=,$(grep -ohE '"(ERROR|WARN|INFO) [a-z0-9-]+/[a-z0-9-]+ ' "$rules"/*.yq | awk '{print $2}' | sort -u | paste -sd, -),
+    while IFS= read -r line; do
+      svc=${line%%|*} ids=${line#*|}
+      local IFS=,
+      for id in $ids; do
+        [ -n "$id" ] || continue
+        [[ $known == *",$id,"* ]] || echo "WARN lint/ignore-unknown $svc: x-stacks.lint.ignore names unknown rule $id"
+      done
+      unset IFS
+    done <<<"$map"
+  fi
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    rest=${line#* } rule=${rest%% *} rest=${rest#* } svc=${rest%%:*}
+    if [ -n "$map" ] && [ "$rule" != traefik/auth-header-trust ] && ids=$(ignore_ids "$svc") && [[ $ids == *",$rule,"* ]]; then
+      echo "INFO lint/ignored $svc: $rule suppressed by x-stacks.lint.ignore"
+    else
+      echo "$line"
+    fi
+  done
 }
 
 lint_findings() {
@@ -158,7 +246,7 @@ lint_findings() {
     out=$(yq --from-file "$rules/$rs.yq" <<<"$norm" 2>&1) || {
       echo "ERROR lint/rule-crashed *: $rs: ${out%%$'\n'*}"; continue; }
     grep -E '^(ERROR|WARN|INFO) ' <<<"$out" || true
-  done
+  done | lint_ignores "$norm"
 
   # Tier 3: let Docker resolve it. --quiet prints nothing on success, so no
   # interpolated secrets reach stdout. Skipped when only some rulesets are selected.
@@ -585,7 +673,7 @@ complete_words() {
   [ "$n" -ge 1 ] || return 0
   cur=${!n}
   if [ "$n" -eq 1 ]; then
-    if [[ $cur == -* ]]; then printf '%s\n' --help --version; else printf '%s\n' "${actions[@]}" completion list new edit; fi
+    if [[ $cur == -* ]]; then printf '%s\n' --help --version; else printf '%s\n' "${actions[@]}" completion list new edit enable disable; fi
     return
   fi
   cmd=$1
@@ -607,6 +695,10 @@ complete_words() {
     (cd "$root/$s" && yq '.services | keys | .[]' "$f" 2>/dev/null) | sed "s#^#$s/#"
     return
   fi
+  case $cmd in
+    disable) for s in $(list_stacks); do stack_disabled "$s" || echo "$s"; done; return;;
+    enable) for s in $(list_stacks); do stack_disabled "$s" && echo "$s"; done; return;;
+  esac
   list_stacks
   [ "$cmd" = edit ] || echo all
 }
@@ -705,6 +797,7 @@ case $cmd in
     echo "$found"; exit ;;
   new) do_new "$@"; exit ;;
   edit) do_edit "$@"; exit ;;
+  disable | enable) do_toggle "$cmd" "$@"; exit ;;
   completion) completion_script "${1:-bash}"; exit ;;
   __complete) complete_words "$@"; exit ;;
 esac
@@ -732,9 +825,11 @@ if [ -n "$LINT_ONLY" ]; then
   done
 fi
 
-all=()
-while IFS= read -r d; do all+=("$d"); done < <(list_stacks)
-[ ${#all[@]} -gt 0 ] || { echo "no stacks found" >&2; exit 1; }
+all=() off=()
+while IFS= read -r d; do
+  if stack_disabled "$d"; then off+=("$d"); else all+=("$d"); fi
+done < <(list_stacks)
+[ ${#all[@]} -gt 0 ] || [ ${#off[@]} -gt 0 ] || { echo "no stacks found" >&2; exit 1; }
 
 choices=("${all[@]}")
 if [ "$cmd" = update ]; then
@@ -744,7 +839,7 @@ if [ "$cmd" = update ]; then
   mapfile -t choices < <(
     for n in $names; do
       d=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$n" 2>/dev/null)
-      [ "${d%/*}" = "$root" ] && echo "${d##*/}"
+      [ "${d%/*}" = "$root" ] && ! stack_disabled "${d##*/}" && echo "${d##*/}"
     done | sort -u
   )
   [ ${#choices[@]} -gt 0 ] || { echo "nothing to update"; exit 0; }
@@ -753,10 +848,16 @@ if [ "$cmd" = update ]; then
 fi
 
 if [ "${1:-}" = all ] || { [ $# -eq 0 ] && { [ "$cmd" = status ] || [ "$cmd" = lint ]; }; }; then
-  targets=("${choices[@]}")
+  targets=("${choices[@]+"${choices[@]}"}")
+  [ ${#off[@]} -eq 0 ] || [ "$cmd" = update ] || echo "skipping disabled: ${off[*]}" >&2
+  [ ${#targets[@]} -gt 0 ] || { echo "every stack is disabled" >&2; exit 0; }
 elif [ $# -gt 0 ]; then
   targets=("$@")
+  for s in "${targets[@]}"; do
+    [[ " ${off[*]+"${off[*]}"} " == *" ${s%%/*} "* ]] && echo "warning: ${s%%/*} is disabled" >&2
+  done
 else
+  [ ${#choices[@]} -gt 0 ] || { echo "every stack is disabled" >&2; exit 0; }
   picked=$(gum choose --no-limit --header "Stacks (x or space, then enter)" "${choices[@]}") || exit
   [ -n "$picked" ] || exit 0
   mapfile -t targets <<<"$picked"

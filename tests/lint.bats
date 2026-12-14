@@ -73,6 +73,43 @@ nofinding() { ! finding "$@"; }
     traefik/exposed-unrouted traefik/published-port traefik/no-middleware traefik/auth-header-trust
 }
 
+@test "lint: x-stacks.lint.ignore on a service suppresses named rules, shown as INFO with -v" {
+  run "$STACKS" lint --only traefik broken/ignored
+  nofinding WARN broken/ignored traefik/published-port
+  run "$STACKS" lint -v --only traefik broken/ignored
+  finding INFO broken/ignored lint/ignored "traefik/published-port suppressed"
+  finding WARN broken/ignored lint/ignore-unknown "nosuch/rule"
+  run "$STACKS" lint --only traefik broken/routed
+  [[ "$output" != *"lint/ignored"* ]]
+}
+
+@test "lint: a stack-level x-stacks.lint.ignore covers every service and stack-level findings" {
+  mkdir -p "$STACKS_ROOT/quiet"
+  cat >"$STACKS_ROOT/quiet/compose.yaml" <<'YAML'
+x-stacks:
+  lint:
+    ignore: traefik/published-port
+services:
+  a:
+    image: nginx:1.27.0
+    ports: ["8080:80"]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.a.rule=Host(`a.example.com`)
+      - traefik.http.routers.a.entrypoints=web
+      - traefik.http.services.a.loadbalancer.server.port=80
+YAML
+  run "$STACKS" lint -v --only traefik quiet
+  nofinding WARN quiet/a traefik/published-port
+  finding INFO quiet/a lint/ignored "traefik/published-port"
+}
+
+@test "lint: traefik/auth-header-trust cannot be ignored" {
+  run "$STACKS" lint --only traefik broken/fwdignored
+  [ "$status" -eq 1 ]
+  finding ERROR broken/fwdignored traefik/auth-header-trust
+}
+
 @test "traefik: auth-missing flags routers without STACKS_AUTH_MIDDLEWARE; exempt and gated stay quiet" {
   STACKS_AUTH_MIDDLEWARE=sso@docker run "$STACKS" lint --only traefik broken/ungated broken/gated broken/exempt broken/fwdgated
   [ "$status" -eq 1 ]
@@ -1087,4 +1124,68 @@ if [ "$n" = 0 ]; then printf "services: [broken\n" >"$1"; else cp "'"$STACKS_ROO
 @test "new/edit: appear in --help" {
   run "$STACKS" --help
   [[ "$output" == *"new <name>"* && "$output" == *"edit <name>"* && "$output" == *"VISUAL"* ]]
+}
+
+# ---- enable / disable ----------------------------------------------------------
+
+@test "disable: sets x-stacks.disabled first in the file; enable removes it and the emptied block" {
+  run "$STACKS" disable webapp
+  [ "$status" -eq 0 ]
+  [ "$output" = "webapp: disabled" ]
+  [ "$(head -n 2 "$STACKS_ROOT/webapp/compose.yaml")" = $'x-stacks:\n  disabled: true' ]
+  run "$STACKS" disable webapp
+  [ "$output" = "webapp: already disabled" ]
+  run "$STACKS" enable webapp
+  [ "$output" = "webapp: enabled" ]
+  ! grep -q x-stacks "$STACKS_ROOT/webapp/compose.yaml"
+  cmp "$STACKS_ROOT/webapp/compose.yaml" "$BATS_TEST_DIRNAME/fixtures/root/webapp/compose.yaml"
+}
+
+@test "enable: keeps the rest of an x-stacks block" {
+  printf 'x-stacks:\n  disabled: true\n  lint:\n    ignore: [traefik/published-port]\n' |
+    cat - "$BATS_TEST_DIRNAME/fixtures/root/webapp/compose.yaml" >"$STACKS_ROOT/webapp/compose.yaml"
+  run "$STACKS" enable webapp
+  [ "$status" -eq 0 ]
+  [ "$(yq '."x-stacks".lint.ignore[0]' "$STACKS_ROOT/webapp/compose.yaml")" = traefik/published-port ]
+  [ "$(yq '."x-stacks" | has("disabled")' "$STACKS_ROOT/webapp/compose.yaml")" = false ]
+}
+
+@test "disable: bad names and missing stacks fail; no name is a usage error" {
+  run "$STACKS" disable
+  [ "$status" -eq 2 ]
+  run "$STACKS" disable nosuch
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no stack named nosuch"* ]]
+  run "$STACKS" disable ../x
+  [ "$status" -eq 2 ]
+}
+
+@test "disabled stacks: 'all' and the default lint skip them, with a note; naming one warns and runs" {
+  "$STACKS" disable broken webapp >/dev/null
+  run "$STACKS" lint
+  [[ "$output" == *"skipping disabled: broken webapp"* ]]
+  [[ "$output" != *"== broken"* ]]
+  [[ "$output" == *"== homepage"* ]] && [[ "$output" != *"== webapp"* ]]
+  run "$STACKS" lint broken
+  [[ "$output" == *"warning: broken is disabled"* ]]
+  [[ "$output" == *"broken/"* ]]
+  run "$STACKS" up --no-lint all
+  [[ "$output" != *"== broken"* ]]
+  "$STACKS" list | grep -qx broken   # list still shows every stack
+}
+
+@test "disable/enable: completion offers only the stacks each can act on" {
+  "$STACKS" disable broken >/dev/null
+  run "$STACKS" __complete ""
+  [[ "$output" == *$'\n'disable* ]] && [[ "$output" == *$'\n'enable* ]]
+  run "$STACKS" __complete enable ""
+  [ "$output" = broken ]
+  run "$STACKS" __complete disable ""
+  [[ "$output" != *broken* ]] && [[ "$output" == *webapp* ]] && [[ "$output" != *all* ]]
+}
+
+@test "disable: a compose file that does not parse is left alone" {
+  run "$STACKS" disable invalid
+  [ "$status" -eq 1 ]
+  cmp "$STACKS_ROOT/invalid/compose.yaml" "$BATS_TEST_DIRNAME/fixtures/root/invalid/compose.yaml"
 }

@@ -66,6 +66,7 @@ stacks new <name>                             # create an empty stack
 stacks new <name> [--from compose.yaml | --from-stdin] [--template FILE] [--set FOO=bar]... [--services a,b]
                                               # create a stack from a template or a compose file
 stacks edit <name>                            # edit its compose file, linted before it is saved
+stacks disable|enable <name>...               # 'all' and the picker skip disabled stacks
 stacks --help | --version
 stacks status [stack...|all]                  # one table: stack, service, image, status, ports, host
 stacks down|pull|prune [stack...|all]         # prune takes no stacks
@@ -75,10 +76,11 @@ stacks up|update [--no-lint] [stack...|all]   # gated on lint errors
 stacks completion bash
 ```
 
-Without stack arguments, `lint` and `status` cover every stack; the other actions ask you to pick stacks with `gum`. `update` only offers stacks that WUD reports an update for. A batch `update` works in phases: it bumps the tags and shows every stack's diff, asks `Apply?` once, then lints and pulls the images of every stack, and only then runs `docker compose up -d` on each. A stack whose lint or pull fails is left running as it was and reported as failed; the others still come up.
+Without stack arguments, `lint` and `status` cover every enabled stack; the other actions ask you to pick stacks with `gum`. `update` only offers stacks that WUD reports an update for. A batch `update` works in phases: it bumps the tags and shows every stack's diff, asks `Apply?` once, then lints and pulls the images of every stack, and only then runs `docker compose up -d` on each. A stack whose lint or pull fails is left running as it was and reported as failed; the others still come up.
 
 - `new <name>` creates `<STACKS_ROOT>/<name>/` with a `compose.yaml`, an empty `.env` (mode 600) and a `data/` directory. The name is lowercase letters, digits, `-` and `_` (what Compose accepts for a project name; `all` is reserved). It refuses a name that already exists, and creates nothing outside the new directory; `STACKS_ROOT` itself must exist. The compose file is just `name:` and `services: {}`, ready for `stacks edit`, unless you ask for a [template](#templates) or give it a compose file to start from. It is built in a scratch directory first, so a failure or Ctrl-C leaves nothing behind.
 - `edit <name>` works the way `visudo` does. It opens a copy of the stack's compose file, `.compose.edit.yaml` next to the original, in `$VISUAL`, else `$EDITOR`, else `vi` (arguments in the variable are fine, such as `code -w`). When you quit it lints the copy, with the same rules and the same Docker resolve as `stacks lint` (relative paths and `.env` resolve because the copy sits in the stack directory). Warnings are shown and the save goes ahead. On errors you get `edit again` (same copy, your changes kept), `save anyway` or `discard`. No changes means no lint and no write. The copy's name is a lock: a second `edit` of the same stack refuses while it exists, and it is removed on every exit, including Ctrl-C. If the original changed on disk while you edited, it is not overwritten; your version is left as `<file>.edited`.
+- `disable <name>...` sets `x-stacks: {disabled: true}` at the top of the stack's compose file, and `enable` clears it (the block is added and removed as text, so the rest of the file keeps its layout). A disabled stack is left out of `all`, the default `lint`/`status` and the stack picker, with a `skipping disabled:` note on stderr, and `update` does not offer it. Naming it still works, with a warning. `list` shows every stack. Neither command starts or stops anything: `stacks down <name>` first if it should stop.
 - `--version` prints `stacks <version>`. Releases carry the tag (stamped into the script by the release workflow); a clone reports `git describe`, or `dev` outside a git checkout. `--help` works without any of the requirements installed. Unknown actions and options exit 2. Everything user-facing (tables, lint findings, the summary block) is rendered by gum, which handles terminal detection and honors `NO_COLOR`.
 - `status` reads `docker compose ps --format json` from every stack and prints one table (`STACK SERVICE IMAGE STATUS PORTS HOST`), so columns line up across stacks. HOST is the service's Traefik router `Host()` (every host if there are several), falling back to the host of `homepage.href`, read from `docker compose config` so `${VARS}` from `.env` are resolved; `-` when there is none. The table is rendered by `gum table` (piped, gum drops the styling). The `update` summary uses the same renderer. `down`, `pull`, `up` and `prune` stream Docker's own progress output. A run over several stacks ends with a `summary:` block on stderr, one line per stack in the order run (colored on a terminal); the exit code is 1 if any stack failed. For `status` the line is the stack's state: `running`, `stopped`, `starting`, `paused`, `unhealthy`, `restarting`, `partial (1/2 up)` or `no containers` (`failed` if `docker compose ps` itself fails); a stopped or unhealthy stack does not change the exit code. Other actions print `ok` or `failed`.
 - Output lines: `LEVEL stack/service:line rule message`, where line is the service key in the compose file (stack-level findings have no line). Errors exit 1; warnings and `-v` info do not.
@@ -86,6 +88,25 @@ Without stack arguments, `lint` and `status` cover every stack; the other action
 - Homepage rules read `homepage/config/docker.yaml` and `settings.yaml` under the stacks root for valid servers and groups; if absent they skip with INFO.
 - `fmt` normalizes labels to map form, sorts them (`homepage.*`, `traefik.*`, `wud.*`), restores blank lines between services, shows `diff -u`, asks via `gum confirm`. It never touches `$$`, and refuses a stack when the rewrite would lose a comment.
 - Env overrides: `STACKS_ROOT`, `STACKS_RULES`, `STACKS_WUD_URL`, `STACKS_AUTH_MIDDLEWARE`. No host-specific values live in this repo: hostnames, URLs and credentials come from the environment or `~/.config/stacks/`.
+
+## Per-stack settings: `x-stacks`
+
+Compose ignores top-level and service-level keys that start with `x-`, so `stacks` keeps its own settings there, next to the stack and in its git history, rather than in labels (which end up in the container's metadata):
+
+```yaml
+x-stacks:
+  disabled: true                         # stacks disable / enable
+  lint:
+    ignore: [traefik/published-port]     # for every service in the stack
+
+services:
+  app:
+    x-stacks:
+      auth:
+        exempt: native OIDC              # traefik/auth-missing does not apply
+      lint:
+        ignore: traefik/published-port   # a list or a comma string
+```
 
 ## Templates
 
@@ -150,8 +171,10 @@ Besides the rulesets, the engine reports `yaml/missing`, `yaml/parse`, `compose/
 | `traefik/exposed-unrouted` | WARN | on the Traefik network without `traefik.enable=true` |
 | `traefik/published-port` | WARN | publishes host ports, bypassing Traefik and TLS |
 | `traefik/no-middleware` | INFO | a router has no middlewares |
-| `traefik/auth-missing` | ERROR | a router lacks the auth middleware named by `STACKS_AUTH_MIDDLEWARE` (or `~/.config/stacks/auth-middleware`), compared without its `@provider` suffix. Off when neither is set. A service labeled `stacks.auth.exempt=<reason>` is exempt (apps with their own auth, such as native OIDC) |
-| `traefik/auth-header-trust` | ERROR | the service runs forward-proxy auth (an environment value `forward-proxy`, as in Dozzle) and a router reaches it without the auth middleware (any middleware when none is configured), so anyone can forge the identity headers. `stacks.auth.exempt` does not silence it |
+| `traefik/auth-missing` | ERROR | a router lacks the auth middleware named by `STACKS_AUTH_MIDDLEWARE` (or `~/.config/stacks/auth-middleware`), compared without its `@provider` suffix. Off when neither is set. A service with `x-stacks: {auth: {exempt: <reason>}}` is exempt (apps with their own auth, such as native OIDC) |
+| `lint/ignore-unknown` | WARN | `x-stacks.lint.ignore` names a rule id that no ruleset defines (typo guard) |
+| `lint/ignored` | INFO | a finding was suppressed by `x-stacks.lint.ignore` (a list or comma string of rule ids), on a service or at the top of the file for the whole stack. `traefik/auth-header-trust` cannot be ignored |
+| `traefik/auth-header-trust` | ERROR | the service runs forward-proxy auth (an environment value `forward-proxy`, as in Dozzle) and a router reaches it without the auth middleware (any middleware when none is configured), so anyone can forge the identity headers. `x-stacks.auth.exempt` does not silence it |
 
 **homepage**
 

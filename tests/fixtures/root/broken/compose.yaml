@@ -169,8 +169,10 @@ services:
       - traefik.http.routers.gated.middlewares=ratelimit@docker, sso@docker
       - traefik.http.services.gated.loadbalancer.server.port=80
   exempt:
+    x-stacks:
+      auth:
+        exempt: native OIDC
     labels:
-      - stacks.auth.exempt=native OIDC
       - traefik.enable=true
       - traefik.http.routers.exempt.rule=Host(`exempt.example.com`)
       - traefik.http.routers.exempt.entrypoints=web
@@ -178,8 +180,10 @@ services:
   fwdproxy:
     environment:
       - LOGVIEW_AUTH_PROVIDER=forward-proxy
+    x-stacks:
+      auth:
+        exempt: has its own login
     labels:
-      - stacks.auth.exempt=has its own login
       - traefik.enable=true
       - traefik.http.routers.fwdproxy.rule=Host(`fwdproxy.example.com`)
       - traefik.http.routers.fwdproxy.entrypoints=web
@@ -193,6 +197,29 @@ services:
       - traefik.http.routers.fwdgated.entrypoints=web
       - traefik.http.routers.fwdgated.middlewares=sso
       - traefik.http.services.fwdgated.loadbalancer.server.port=80
+
+  ignored:
+    ports:
+      - "6881:6881"
+    x-stacks:
+      lint:
+        ignore: [traefik/published-port, nosuch/rule]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.ignored.rule=Host(`ignored.example.com`)
+      - traefik.http.routers.ignored.entrypoints=web
+      - traefik.http.services.ignored.loadbalancer.server.port=80
+  fwdignored:
+    environment:
+      - LOGVIEW_AUTH_PROVIDER=forward-proxy
+    x-stacks:
+      lint:
+        ignore: traefik/auth-header-trust
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.fwdignored.rule=Host(`fwdignored.example.com`)
+      - traefik.http.routers.fwdignored.entrypoints=web
+      - traefik.http.services.fwdignored.loadbalancer.server.port=80
 
 networks:
   edge:
