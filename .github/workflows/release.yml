@@ -52,7 +52,7 @@ jobs:
             "$out/stacks" --version | grep -qx "stacks ${version}"
           fi
       - name: Upload release archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: stacks-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/*.tar.gz
@@ -69,7 +69,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Download release archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: stacks-*
           path: dist
