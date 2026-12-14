@@ -104,6 +104,7 @@ services:
     x-stacks:
       auth:
         exempt: native OIDC              # traefik/auth-missing does not apply
+        native: OIDC set in the app's UI # only when its environment shows no OIDC settings
       lint:
         ignore: traefik/published-port   # a list or a comma string
 ```
@@ -175,6 +176,8 @@ Besides the rulesets, the engine reports `yaml/missing`, `yaml/parse`, `compose/
 | `lint/ignore-unknown` | WARN | `x-stacks.lint.ignore` names a rule id that no ruleset defines (typo guard) |
 | `lint/ignored` | INFO | a finding was suppressed by `x-stacks.lint.ignore` (a list or comma string of rule ids), on a service or at the top of the file for the whole stack. `traefik/auth-header-trust` cannot be ignored |
 | `traefik/auth-header-trust` | ERROR | the service runs forward-proxy auth (an environment value `forward-proxy`, as in Dozzle) and a router reaches it without the auth middleware (any middleware when none is configured), so anyone can forge the identity headers. `x-stacks.auth.exempt` does not silence it |
+| `traefik/forwardauth-headers` | WARN | a service defines a forwardAuth middleware without `authResponseHeaders`, so the user it authenticated never reaches the apps (forward-proxy apps such as Dozzle answer 401) |
+| `traefik/exempt-unbacked` | WARN | a service sets `x-stacks.auth.exempt` but its environment has nothing OIDC-looking (`OIDC`, `OAUTH`, `OPENID`, `*_CLIENT_ID`); when its auth is set up elsewhere (an app's settings UI, or it is the identity provider), say how in `x-stacks.auth.native` |
 
 **homepage**
 

@@ -70,7 +70,8 @@ nofinding() { ! finding "$@"; }
   [ "$status" -eq 1 ]
   has_ids traefik/router-missing traefik/router-rule traefik/entrypoints traefik/service-port \
     traefik/network-not-attached traefik/no-docker-network traefik/router-service-names \
-    traefik/exposed-unrouted traefik/published-port traefik/no-middleware traefik/auth-header-trust
+    traefik/exposed-unrouted traefik/published-port traefik/no-middleware traefik/auth-header-trust \
+    traefik/forwardauth-headers traefik/exempt-unbacked
 }
 
 @test "lint: x-stacks.lint.ignore on a service suppresses named rules, shown as INFO with -v" {
@@ -102,6 +103,19 @@ YAML
   run "$STACKS" lint -v --only traefik quiet
   nofinding WARN quiet/a traefik/published-port
   finding INFO quiet/a lint/ignored "traefik/published-port"
+}
+
+@test "traefik: forwardauth-headers flags a forwardAuth middleware without authResponseHeaders (any key case)" {
+  run "$STACKS" lint --only traefik broken/fwdauth broken/fwdauthok
+  finding WARN broken/fwdauth traefik/forwardauth-headers "sso set no authResponseHeaders"
+  nofinding WARN broken/fwdauthok traefik/forwardauth-headers
+}
+
+@test "traefik: exempt-unbacked wants OIDC env or x-stacks.auth.native behind an exemption" {
+  run "$STACKS" lint --only traefik broken/exempt broken/exemptoidc broken/exemptnative
+  finding WARN broken/exempt traefik/exempt-unbacked
+  nofinding WARN broken/exemptoidc traefik/exempt-unbacked
+  nofinding WARN broken/exemptnative traefik/exempt-unbacked
 }
 
 @test "lint: traefik/auth-header-trust cannot be ignored" {

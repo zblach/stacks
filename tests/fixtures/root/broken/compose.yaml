@@ -221,6 +221,25 @@ services:
       - traefik.http.routers.fwdignored.entrypoints=web
       - traefik.http.services.fwdignored.loadbalancer.server.port=80
 
+  exemptoidc:
+    environment:
+      APP_OIDC_CLIENT_ID: x
+    x-stacks:
+      auth:
+        exempt: native OIDC
+  exemptnative:
+    x-stacks:
+      auth:
+        exempt: native OIDC
+        native: configured in the app's settings UI
+  fwdauth:
+    labels:
+      - traefik.http.middlewares.sso.forwardauth.address=http://sso:3000/auth
+  fwdauthok:
+    labels:
+      - traefik.http.middlewares.sso2.forwardauth.address=http://sso:3000/auth
+      - traefik.http.middlewares.sso2.forwardAuth.authResponseHeaders=Remote-User
+
 networks:
   edge:
     external: true

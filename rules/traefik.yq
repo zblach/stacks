@@ -1,6 +1,7 @@
 # traefik rules. Input: normalized + unescaped compose. Output: LEVEL rule service: message
 # auth-missing / auth-header-trust: STACKS_AUTH_MIDDLEWARE (set by stacks, may be empty) names the middleware every
 # router must carry; compared without its @provider suffix. x-stacks: {auth: {exempt: <reason>}} on a service exempts it (native auth).
+# exempt-unbacked: an exemption needs OIDC-looking env (OIDC, OAUTH, OPENID, *_CLIENT_ID) or x-stacks.auth.native: <how>.
 # Each rule is a list of {c, m} pairs: condition and message (see README, "Develop"). Avoid "\(" in strings: yq treats it as interpolation.
 . as $doc
 | ([ $doc.services[] | (.labels // {}) | ."traefik.docker.network" | select(. != null) ] | unique) as $tn
@@ -29,6 +30,12 @@
      | {"r": $r, "bad": (($noamw and (($mwl | length) == 0)) or (($noamw | not) and ($nmatch == 0)))} ]
    | map(select(.bad)) | map(.r)) as $ungated
 | ([ (.value.environment // {}) | ( (select(kind == "seq") | .[]), (select(kind == "map") | to_entries | .[] | (.key + "=" + ((.value // "") | tostring))) ) | tostring | select(test("(?i)=forward-proxy$")) ] | length > 0) as $fwd
+| ([ (.value.environment // {}) | ( (select(kind == "seq") | .[] | sub("=.*$"; "")), (select(kind == "map") | keys | .[]) ) | tostring
+     | select(test("(?i)(OIDC|OAUTH|OPENID|_CLIENT_?ID$)")) ] | length > 0) as $oidc
+| (((.value."x-stacks".auth.native) // "") != "") as $native
+| ([ $keys[] | select(test("(?i)^traefik[.]http[.]middlewares[.][^.]+[.]forwardauth[.]address$")) | capture("(?i)^traefik[.]http[.]middlewares[.](?<n>[^.]+)[.]").n ] | unique) as $fa
+| ([ $keys[] | select(test("(?i)^traefik[.]http[.]middlewares[.][^.]+[.]forwardauth[.]authresponseheaders$")) | capture("(?i)^traefik[.]http[.]middlewares[.](?<n>[^.]+)[.]").n ] | unique) as $fah
+| ([ $fa[] | . as $m | select(([ $fah[] | select(. == $m) ] | length) == 0) ]) as $fanohdr
 | (.value.networks // ["default"]) as $nraw
 | ([ $nraw | ( (select(kind == "seq") | .[]), (select(kind == "map") | keys | .[]) ) ]) as $nets
 | ([ $nets[] | . as $n | ((($doc.networks // {}) | .[$n] | .name) // $n) ]) as $mapped
@@ -55,6 +62,10 @@
      "m": "ERROR traefik/auth-missing " + $k + ": router(s) " + ($ungated | join(",")) + " lack middleware " + $amwfull + "; add it, or set x-stacks.auth.exempt: <reason> on the service if the app has its own auth"},
     {"c": ($en and $fwd and (($ungated | length) > 0)),
      "m": "ERROR traefik/auth-header-trust " + $k + ": forward-proxy auth trusts identity headers, but router(s) " + ($ungated | join(",")) + " reach it without " + $amwname + "; anyone can forge the user"},
+    {"c": (($fanohdr | length) > 0),
+     "m": "WARN traefik/forwardauth-headers " + $k + ": forwardAuth middleware(s) " + ($fanohdr | join(",")) + " set no authResponseHeaders, so apps never see the user (and forward-proxy apps answer 401)"},
+    {"c": ($exempt and ($oidc | not) and ($native | not)),
+     "m": "WARN traefik/exempt-unbacked " + $k + ": x-stacks.auth.exempt, but no OIDC/OAuth settings in its environment; if its auth is configured elsewhere, say how in x-stacks.auth.native"},
     {"c": (($en | not) and (($overlap | length) > 0)),
      "m": "WARN traefik/exposed-unrouted " + $k + ": on traefik network " + ($overlap | join(",")) + " without traefik.enable=true"},
     {"c": ($en and ($nports > 0)),
