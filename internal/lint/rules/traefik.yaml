@@ -1,0 +1,127 @@
+# Traefik routing and edge auth. Auth requirements come from config traefik.require:
+# each router must satisfy every entry (a middleware by name, or any of a kind),
+# with chain middlewares expanded. x-stacks.auth.exempt opts a whole service out;
+# x-stacks.routers.<name>.auth opts out one bypass router.
+ruleset: traefik
+integration: traefik
+x-stacks: [auth, routers]
+rules:
+  - id: traefik/router-missing
+    level: error
+    doc: traefik.enable=true without a router routes nothing.
+    check: service.traefik.enabled && size(service.traefik.routers) == 0
+    message: "'traefik.enable=true but no router labels'"
+    at: '["labels", "traefik.enable"]'
+
+  - id: traefik/router-rule
+    level: error
+    doc: Every routed service has a router rule with Host().
+    check: >-
+      service.traefik.enabled && size(service.traefik.routers) > 0
+      && !service.traefik.routers.exists(r, r.rule.contains("Host("))
+    message: "'no router rule with Host()'"
+
+  - id: traefik/entrypoints
+    level: error
+    doc: A router without entrypoints listens nowhere you meant.
+    check: >-
+      service.traefik.enabled && size(service.traefik.routers) > 0
+      && !service.traefik.routers.exists(r, size(r.entrypoints) > 0)
+    message: "'router has no entrypoints label'"
+
+  - id: traefik/service-port
+    level: error
+    doc: Name the container port; Traefik's guess is the first exposed one.
+    check: service.traefik.enabled && !service.traefik.services.exists(s, s.port != "")
+    message: "'no loadbalancer.server.port label'"
+
+  - id: traefik/network-not-attached
+    level: error
+    doc: traefik.docker.network must be a network the service is on.
+    check: >-
+      service.traefik.enabled && service.traefik.network != ""
+      && !(service.traefik.network in service.networks.names)
+    message: "'traefik.docker.network=' + service.traefik.network + ' but the service is not on that network'"
+    at: '["labels", "traefik.docker.network"]'
+
+  - id: traefik/no-docker-network
+    level: warn
+    doc: On several networks, Traefik picks one at random unless told.
+    check: >-
+      service.traefik.enabled && size(service.networks.keys) > 1 && service.traefik.network == ""
+    message: "'on several networks, set traefik.docker.network'"
+
+  - id: traefik/router-service-names
+    level: warn
+    doc: Router and service names match, so labels read as one unit.
+    check: >-
+      service.traefik.enabled && size(service.traefik.routers) > 0 && size(service.traefik.services) > 0
+      && service.traefik.routers.map(r, r.name).join(",") != service.traefik.services.map(s, s.name).join(",")
+    message: >-
+      'router names [' + service.traefik.routers.map(r, r.name).join(",") + '] differ from service names ['
+      + service.traefik.services.map(s, s.name).join(",") + ']'
+
+  - id: traefik/no-middleware
+    level: info
+    doc: A router without middlewares.
+    check: >-
+      service.traefik.enabled && size(service.traefik.routers) > 0
+      && !service.traefik.routers.exists(r, size(r.middlewares) > 0)
+    message: "'router has no middlewares'"
+
+  - id: traefik/auth-missing
+    level: error
+    doc: Every public router carries the required middlewares, unless the service or router is exempt.
+    check: >-
+      service.traefik.enabled && size(config.require) > 0 && size(workspace.require_unmet) == 0
+      && service.auth.exempt == ""
+      ? service.traefik.routers.filter(r, !r.satisfied && r.auth.exempt == "" && r.auth.native == "")
+      : []
+    message: >-
+      'router ' + item.name + ' lacks ' + item.missing.join(" and ")
+      + '; add it, or set x-stacks.auth.exempt: <reason> on the service if the app has its own auth'
+    at: '["labels", "traefik.http.routers." + item.name + ".middlewares"]'
+
+  - id: traefik/auth-header-trust
+    level: error
+    ignorable: false
+    doc: >-
+      An app that trusts forwarded identity headers (forward-proxy auth) must never be
+      reachable without the auth middleware: anyone could send Remote-User themselves.
+    check: >-
+      service.traefik.enabled
+      && service.env.exists(e, e.set && re(e.key + "=" + e.value, "(?i)=forward-proxy$"))
+      ? (size(config.require) > 0 && size(workspace.require_unmet) == 0
+          ? service.traefik.routers.filter(r, !r.satisfied)
+          : service.traefik.routers.filter(r, size(r.middlewares) == 0))
+      : []
+    message: >-
+      'forward-proxy auth trusts identity headers, but router ' + item.name + ' reaches it without '
+      + (size(config.require) > 0 && size(workspace.require_unmet) == 0 ? config.require.map(q, q.label).join(" and ") : "an auth middleware")
+      + '; anyone can forge the user'
+
+  - id: traefik/forwardauth-headers
+    level: warn
+    doc: A forwardAuth middleware without authResponseHeaders never tells the app who the user is.
+    check: >-
+      service.traefik.middlewares.filter(m, m.kind == "forwardAuth" && m.address != "" && size(m.response_headers) == 0).map(m, m.name)
+    message: "'forwardAuth middleware ' + item + ' sets no authResponseHeaders, so apps never see the user (and forward-proxy apps answer 401)'"
+
+  - id: traefik/exempt-unbacked
+    level: warn
+    doc: An auth exemption is backed by OIDC settings in the environment, or says how in x-stacks.auth.native.
+    check: >-
+      service.auth.exempt != "" && service.auth.native == ""
+      && !service.env.exists(e, re(e.key, "(?i)(OIDC|OAUTH|OPENID|_CLIENT_?ID$)"))
+    message: "'x-stacks.auth.exempt, but no OIDC/OAuth settings in its environment; if its auth is configured elsewhere, say how in x-stacks.auth.native'"
+
+  - id: traefik/exposed-unrouted
+    level: warn
+    doc: A service on a Traefik network but not routed is reachable by every routed container.
+    check: >-
+      !service.traefik.enabled
+      && service.networks.names.exists(n, n in workspace.traefik_networks)
+    message: >-
+      'on traefik network ' + service.networks.names.filter(n, n in workspace.traefik_networks).join(",")
+      + ' without traefik.enable=true'
+    at: '["networks"]'

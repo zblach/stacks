@@ -1,0 +1,90 @@
+# Homepage tiles from labels. Server and group checks read Homepage's own
+# docker.yaml and settings.yaml (config homepage.config).
+ruleset: homepage
+integration: homepage
+rules:
+  - id: homepage/required
+    level: error
+    doc: A tile needs homepage.group and homepage.name.
+    check: >-
+      service.spec.labels.exists(k, k.startsWith("homepage."))
+      && !("homepage.group" in service.spec.labels && "homepage.name" in service.spec.labels)
+    message: "'homepage.group and homepage.name are required'"
+
+  - id: homepage/server-missing
+    level: error
+    doc: homepage.container needs homepage.server to find it.
+    check: '"homepage.container" in service.spec.labels && !("homepage.server" in service.spec.labels)'
+    message: "'homepage.container needs homepage.server'"
+
+  - id: homepage/no-container
+    level: warn
+    doc: Without homepage.container the tile shows no status.
+    check: '"homepage.server" in service.spec.labels && !("homepage.container" in service.spec.labels)'
+    message: "'homepage.server without homepage.container shows no status'"
+
+  - id: homepage/container
+    level: error
+    doc: homepage.container equals container_name, or the status lookup misses.
+    check: >-
+      "homepage.container" in service.spec.labels
+      && string(service.spec[?"container_name"].orValue("")) != service.spec.labels["homepage.container"]
+    message: >-
+      'homepage.container=' + service.spec.labels["homepage.container"] + ' must equal container_name ('
+      + (string(service.spec[?"container_name"].orValue("")) == "" ? "unset" : string(service.spec.container_name)) + ')'
+    at: '["labels", "homepage.container"]'
+
+  - id: homepage/server-unknown
+    level: error
+    doc: homepage.server names a server in Homepage's docker.yaml.
+    check: >-
+      workspace.homepage.available && "homepage.server" in service.spec.labels
+      && !(service.spec.labels["homepage.server"] in workspace.homepage.servers)
+    message: "'homepage.server=' + service.spec.labels['homepage.server'] + ' is not in homepage docker.yaml'"
+    at: '["labels", "homepage.server"]'
+
+  - id: homepage/group-unknown
+    level: warn
+    doc: homepage.group names a group in settings.yaml's layout.
+    check: >-
+      workspace.homepage.available && size(workspace.homepage.groups) > 0
+      && "homepage.group" in service.spec.labels
+      && !(service.spec.labels["homepage.group"] in workspace.homepage.groups)
+    message: "'homepage.group=' + service.spec.labels['homepage.group'] + ' is not in settings.yaml layout'"
+    at: '["labels", "homepage.group"]'
+
+  - id: homepage/config-unavailable
+    level: info
+    doc: Without Homepage's config files, server and group checks are skipped.
+    check: '!workspace.homepage.available && service.spec.labels.exists(k, k.startsWith("homepage."))'
+    message: "'homepage docker.yaml/settings.yaml not found, server and group checks skipped'"
+
+  - id: homepage/href-host
+    level: warn
+    doc: The tile links where Traefik routes.
+    check: >-
+      service.spec.labels.exists(k, k.startsWith("homepage."))
+      && host(service.spec.labels[?"homepage.href"].orValue("")) != ""
+      && size(service.rule_hosts) > 0 && !service.rule_hosts[0].contains("$")
+      && host(service.spec.labels["homepage.href"]) != service.rule_hosts[0]
+    message: >-
+      'homepage.href host ' + host(service.spec.labels["homepage.href"])
+      + ' differs from Traefik Host() ' + service.rule_hosts[0]
+    at: '["labels", "homepage.href"]'
+
+  - id: homepage/sitemonitor-external
+    level: warn
+    doc: siteMonitor probes the container directly, not the public host (which may sit behind auth).
+    check: >-
+      host(service.spec.labels[?"homepage.siteMonitor"].orValue("")) != ""
+      && host(service.spec.labels["homepage.siteMonitor"]) in service.rule_hosts
+    message: >-
+      'siteMonitor probes the public host ' + host(service.spec.labels["homepage.siteMonitor"]) + '; use '
+      + service.internal_url
+    at: '["labels", "homepage.siteMonitor"]'
+
+  - id: homepage/no-entry
+    level: info
+    doc: A service without a tile.
+    check: '!service.spec.labels.exists(k, k.startsWith("homepage."))'
+    message: "'no homepage labels'"

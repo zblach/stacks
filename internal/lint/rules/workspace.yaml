@@ -1,0 +1,76 @@
+# Rules that need the whole workspace: names one stack claims that another also
+# claims, and references that point at nothing.
+ruleset: workspace
+rules:
+  - id: traefik/middleware-undefined
+    level: error
+    needs: [traefik]
+    doc: A router names a docker-provider middleware that no stack defines (a typo, or a rename that missed a stack).
+    check: >-
+      service.traefik.enabled
+      ? service.traefik.routers.map(r, r.middlewares.filter(m, m.endsWith("@docker") && !(m in workspace.middlewares)).map(m, r.name + " uses " + m)).flatten()
+      : []
+    message: "'router ' + item + ', which no stack defines'"
+    at: '["labels"]'
+
+  - id: traefik/host-collision
+    level: error
+    needs: [traefik]
+    doc: Two routers with the same rule and no priority; Traefik picks one silently.
+    check: >-
+      service.traefik.enabled
+      ? service.traefik.routers.filter(r, r.name in service.rule_keys
+          && service.rule_keys[r.name] in workspace.rules
+          && size(workspace.rules[service.rule_keys[r.name]]) > 1)
+      : []
+    message: >-
+      'router ' + item.name + ' has the same rule as '
+      + workspace.rules[service.rule_keys[item.name]].filter(x, x != service.stack + "/" + service.name + " router " + item.name).join(", ")
+      + '; set a priority or change one'
+    at: '["labels", "traefik.http.routers." + item.name + ".rule"]'
+
+  - id: traefik/router-name-collision
+    level: error
+    needs: [traefik]
+    doc: Router names share one namespace across every stack on the docker provider; the later one wins.
+    check: >-
+      service.traefik.enabled
+      ? service.traefik.routers.filter(r, size(workspace.router_names[?r.name].orValue([])) > 1)
+      : []
+    message: >-
+      'router name ' + item.name + ' is also used by '
+      + workspace.router_names[item.name].filter(x, x != service.stack + "/" + service.name).join(", ")
+    at: '["labels", "traefik.http.routers." + item.name + ".rule"]'
+
+  - id: compose/container-name-collision
+    level: error
+    doc: container_name is global to the Docker daemon; two stacks can't share one.
+    check: >-
+      service.container_name != ""
+      && size(workspace.container_names[?service.container_name].orValue([])) > 1
+    message: >-
+      'container_name ' + service.container_name + ' is also used by '
+      + workspace.container_names[service.container_name].filter(x, x != service.stack + "/" + service.name).join(", ")
+    at: '["container_name"]'
+
+  - id: homepage/sitemonitor-gated
+    level: warn
+    needs: [homepage]
+    doc: siteMonitor points at a host behind an auth middleware, so it only ever sees 401.
+    check: >-
+      host(service.spec.labels[?"homepage.siteMonitor"].orValue("")) != ""
+      && host(service.spec.labels["homepage.siteMonitor"]) in workspace.gated_hosts
+      && !(host(service.spec.labels["homepage.siteMonitor"]) in service.rule_hosts)
+    message: >-
+      'siteMonitor probes ' + host(service.spec.labels["homepage.siteMonitor"])
+      + ', which sits behind an auth middleware; probe the container directly'
+    at: '["labels", "homepage.siteMonitor"]'
+
+  - id: refs/unknown-host
+    level: warn
+    doc: >-
+      A URL in a label or env value names a bare host (http://wud:3000) that no
+      service or container_name in the workspace has. Often a rename that missed a reference.
+    check: >-
+      service.url_hosts.filter(u, !(u.to in workspace.names)).map(u, u.to + " (in " + u.via + ")")
+    message: "'URL host ' + item + ' matches no service or container_name in the workspace'"

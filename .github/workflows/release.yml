@@ -1,32 +1,83 @@
 name: release
 
-# Push a tag like v0.1.0 to publish a release. The tarball holds `stacks` and
-# `rules/` side by side at its top level, which is what the script (and mise's
-# github: backend) expects. The tag is stamped into the script as its version. The asset is attested, so mise can verify it.
+# Push a tag like v0.2.0 to publish a release: one static binary per OS and
+# architecture, as stacks_<version>_<os>_<arch>.tar.gz (the names mise's github:
+# backend picks by), plus checksums. Every asset is attested, so mise can verify it.
 on:
   push:
     tags: ['v*']
 
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 jobs:
-  release:
+  verify:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  build:
+    needs: verify
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
     steps:
       - uses: actions/checkout@v7
-      - name: Build tarball
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
         run: |
           version=${GITHUB_REF_NAME#v}
-          # stamp the release version into the script, and fail if the stamp did not take
-          sed -i "s/^VERSION=dev$/VERSION=${version}/" stacks
-          grep -qx "VERSION=${version}" stacks
-          ./stacks --version
-          mkdir dist
-          tar -czf "dist/stacks-${version}.tar.gz" stacks rules LICENSE README.md
-          tar -tzvf "dist/stacks-${version}.tar.gz"
+          out=build/${GOOS}_${GOARCH}
+          mkdir -p "$out" dist
+          CGO_ENABLED=0 go build -trimpath \
+            -ldflags "-s -w -X main.stamped=${version}" -o "$out/stacks" ./cmd/stacks
+          cp LICENSE README.md "$out/"
+          tar -czf "dist/stacks_${version}_${GOOS}_${GOARCH}.tar.gz" -C "$out" stacks LICENSE README.md
+          if [ "$GOOS/$GOARCH" = "linux/amd64" ]; then
+            "$out/stacks" --version | grep -qx "stacks ${version}"
+          fi
+      - name: Upload release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: stacks-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: stacks-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: (cd dist && sha256sum *.tar.gz > checksums.txt)
+      - name: List release assets
+        run: ls -l dist
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v4
         with:
@@ -34,4 +85,4 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz --verify-tag --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes

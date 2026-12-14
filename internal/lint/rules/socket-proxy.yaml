@@ -1,0 +1,33 @@
+# docker.sock exposure. ":ro" on a socket mount is cosmetic: the control is the
+# proxy's POST=0, on an internal network.
+ruleset: socket-proxy
+rules:
+  - id: socket-proxy/flags
+    level: error
+    doc: A docker-socket-proxy grants only read endpoints (CONTAINERS=1, POST=0).
+    check: >-
+      service.image.ref.contains("docker-socket-proxy")
+      && service.env.exists(e, e.set && re(e.key, "^(POST|EXEC|BUILD|COMMIT|CONFIGS|PLUGINS|SECRETS|SERVICES|SWARM|SYSTEM|VOLUMES|AUTH|NODES|TASKS|SESSION)$") && re(e.value, "^(1|true)$"))
+    message: >-
+      'docker-socket-proxy enables ' + service.env.filter(e, e.set
+        && re(e.key, "^(POST|EXEC|BUILD|COMMIT|CONFIGS|PLUGINS|SECRETS|SERVICES|SWARM|SYSTEM|VOLUMES|AUTH|NODES|TASKS|SESSION)$")
+        && re(e.value, "^(1|true)$")).map(e, e.key).join(",")
+    at: '["environment"]'
+
+  - id: socket-proxy/network
+    level: error
+    doc: A socket proxy sits only on internal networks.
+    check: service.image.ref.contains("docker-socket-proxy") && size(service.networks.open) > 0
+    message: "'docker-socket-proxy is on non-internal network(s) ' + service.networks.open.join(',')"
+    at: '["networks"]'
+
+  - id: socket-proxy/direct
+    level: error
+    doc: Only a docker-socket-proxy mounts docker.sock.
+    check: >-
+      !service.image.ref.contains("docker-socket-proxy")
+      && service.spec[?"volumes"].orValue([]).exists(v,
+        (type(v) == string && v.contains("docker.sock"))
+        || (type(v) == map && string(dyn(v)[?"source"].orValue("")).contains("docker.sock")))
+    message: "'mounts docker.sock directly, route it through a docker-socket-proxy'"
+    at: '["volumes"]'

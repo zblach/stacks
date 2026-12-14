@@ -1,0 +1,83 @@
+# Container hardening and secret hygiene. secret-literal is name-based on the KEY only
+# (suffix PASSWORD, SECRET, TOKEN or KEY), so it never duplicates a commit scanner.
+ruleset: security
+rules:
+  - id: security/privileged
+    level: error
+    doc: privileged gives the container the whole host.
+    check: string(service.spec[?"privileged"].orValue(false)) == "true"
+    message: "'privileged: true gives the container the whole host'"
+    at: '["privileged"]'
+
+  - id: security/host-namespace
+    level: error
+    doc: Host network, pid or ipc namespaces share the host's.
+    check: '["network_mode", "pid", "ipc"].exists(k, string(service.spec[?k].orValue("")) == "host")'
+    message: "'host network_mode, pid or ipc shares the host namespace'"
+
+  - id: security/no-cap-drop
+    level: warn
+    doc: Drop every capability and add back only what the image needs.
+    check: '!("ALL" in service.spec[?"cap_drop"].orValue([]))'
+    message: "'no cap_drop: [ALL]'"
+
+  - id: security/no-new-privileges
+    level: warn
+    doc: no-new-privileges stops setuid binaries from gaining privileges.
+    check: '!service.spec[?"security_opt"].orValue([]).exists(o, re(string(o), "^no-new-privileges([:=]true)?$"))'
+    message: "'security_opt lacks no-new-privileges:true'"
+
+  - id: security/image-unpinned
+    level: warn
+    doc: An image needs a pinned tag (or a digest).
+    check: >-
+      service.image.present && !service.image.interpolated && !service.image.digest
+      && (!service.image.has_tag || service.image.last_tag == "latest")
+    message: "'image ' + service.image.ref + ' has no pinned tag'"
+    at: '["image"]'
+
+  - id: security/image-floating
+    level: info
+    doc: A tag like 18 or pg18 floats across minor releases.
+    check: >-
+      service.image.present && !service.image.interpolated && !service.image.digest
+      && service.image.has_tag && service.image.last_tag != "latest"
+      && re(service.image.last_tag, "^v?[0-9]+$|^[a-z]+[0-9]+$")
+    message: "'image tag ' + service.image.last_tag + ' is a floating major'"
+    at: '["image"]'
+
+  - id: security/secret-literal
+    level: error
+    doc: A literal value on a secret-looking key belongs in .env, interpolated with ${VAR:?msg}.
+    check: >-
+      service.env.filter(e, e.set && e.value != "" && !e.value.contains("${")
+        && re(e.key, "(PASSWORD|SECRET|TOKEN|KEY)$") && !re(e.key, "PUBLIC_KEY$")).map(e, e.key)
+    message: "'literal value for ' + item + ', source it from .env'"
+    at: '["environment", item]'
+
+  - id: security/secret-literal
+    level: warn
+    doc: A public key is fine in git; check it isn't a private one.
+    check: >-
+      service.env.filter(e, e.set && e.value != "" && !e.value.contains("${")
+        && re(e.key, "PUBLIC_KEY$")).map(e, e.key)
+    message: "'literal value for ' + item + ', a public key is fine in git but check it is not a private one'"
+    at: '["environment", item]'
+
+  - id: security/env-unguarded
+    level: warn
+    doc: An unguarded ${VAR} becomes an empty string when unset; use ${VAR:?message}.
+    check: >-
+      service.env.filter(e, e.set && re(e.value, "(^|[^$])[$][{][A-Za-z_][A-Za-z0-9_]*[}]")
+        && !e.value.contains("${HOME}")).map(e, e.key)
+    message: "'environment interpolates an unguarded variable in ' + item + ', use the fail-closed form with a message'"
+    at: '["environment", item]'
+
+  - id: security/broad-mount
+    level: warn
+    doc: Mounting HOME or / read-write hands the container your files.
+    check: >-
+      service.spec[?"volumes"].orValue([]).exists(v, type(v) == string
+        && re(v, "^(/|[$][{]HOME[}]|~):") && !re(v, ":ro([,]|$)"))
+    message: "'mounts HOME or / read-write'"
+    at: '["volumes"]'
