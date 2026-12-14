@@ -1,7 +1,13 @@
 # traefik rules. Input: normalized + unescaped compose. Output: LEVEL rule service: message
+# auth-missing / auth-header-trust: STACKS_AUTH_MIDDLEWARE (set by stacks, may be empty) names the middleware every
+# router must carry; compared without its @provider suffix. stacks.auth.exempt=<reason> on a service exempts it (native auth).
 # Each rule is a list of {c, m} pairs: condition and message (see README, "Develop"). Avoid "\(" in strings: yq treats it as interpolation.
 . as $doc
 | ([ $doc.services[] | (.labels // {}) | ."traefik.docker.network" | select(. != null) ] | unique) as $tn
+| (strenv(STACKS_AUTH_MIDDLEWARE) | sub("^ +| +$"; "")) as $amwfull
+| ($amwfull | sub("@.*$"; "")) as $amw
+| ($amw == "") as $noamw
+| (if $amw == "" then "an auth middleware" else $amwfull end) as $amwname
 | $doc.services | to_entries | .[]
 | .key as $k
 | (.value.labels // {}) as $l
@@ -15,6 +21,14 @@
 | ([ $keys[] | select(test("^traefik[.]http[.]services[.][^.]+[.]loadbalancer[.]server[.]port$")) ] | length) as $nport
 | ([ $l | to_entries | .[] | select((.key | test("^traefik[.]http[.]routers[.][^.]+[.]rule$")) and (.value | test("Host[(]"))) ] | length) as $nhost
 | ((.value.ports // []) | length) as $nports
+| ((($l | ."stacks.auth.exempt") // "") != "") as $exempt
+| ([ $routers[] | . as $r
+     | ([ $l | to_entries | .[] | select(.key == ("traefik.http.routers." + $r + ".middlewares")) | .value ] | .[0] // "") as $mws
+     | ([ $mws | split(",") | .[] | sub("^ +| +$"; "") | sub("@.*$"; "") | select(. != "") ]) as $mwl
+     | ([ $mwl[] | select(. == $amw) ] | length) as $nmatch
+     | {"r": $r, "bad": (($noamw and (($mwl | length) == 0)) or (($noamw | not) and ($nmatch == 0)))} ]
+   | map(select(.bad)) | map(.r)) as $ungated
+| ([ (.value.environment // {}) | ( (select(kind == "seq") | .[]), (select(kind == "map") | to_entries | .[] | (.key + "=" + ((.value // "") | tostring))) ) | tostring | select(test("(?i)=forward-proxy$")) ] | length > 0) as $fwd
 | (.value.networks // ["default"]) as $nraw
 | ([ $nraw | ( (select(kind == "seq") | .[]), (select(kind == "map") | keys | .[]) ) ]) as $nets
 | ([ $nets[] | . as $n | ((($doc.networks // {}) | .[$n] | .name) // $n) ]) as $mapped
@@ -37,6 +51,10 @@
      "m": "WARN traefik/router-service-names " + $k + ": router names [" + ($routers | join(",")) + "] differ from service names [" + ($svcs | join(",")) + "]"},
     {"c": ($en and (($routers | length) > 0) and ($nmw == 0)),
      "m": "INFO traefik/no-middleware " + $k + ": router has no middlewares"},
+    {"c": ($en and ($noamw | not) and ($exempt | not) and (($ungated | length) > 0)),
+     "m": "ERROR traefik/auth-missing " + $k + ": router(s) " + ($ungated | join(",")) + " lack middleware " + $amwfull + "; add it, or label stacks.auth.exempt=<reason> if the app has its own auth"},
+    {"c": ($en and $fwd and (($ungated | length) > 0)),
+     "m": "ERROR traefik/auth-header-trust " + $k + ": forward-proxy auth trusts identity headers, but router(s) " + ($ungated | join(",")) + " reach it without " + $amwname + "; anyone can forge the user"},
     {"c": (($en | not) and (($overlap | length) > 0)),
      "m": "WARN traefik/exposed-unrouted " + $k + ": on traefik network " + ($overlap | join(",")) + " without traefik.enable=true"},
     {"c": ($en and ($nports > 0)),

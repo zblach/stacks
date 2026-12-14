@@ -70,7 +70,34 @@ nofinding() { ! finding "$@"; }
   [ "$status" -eq 1 ]
   has_ids traefik/router-missing traefik/router-rule traefik/entrypoints traefik/service-port \
     traefik/network-not-attached traefik/no-docker-network traefik/router-service-names \
-    traefik/exposed-unrouted traefik/published-port traefik/no-middleware
+    traefik/exposed-unrouted traefik/published-port traefik/no-middleware traefik/auth-header-trust
+}
+
+@test "traefik: auth-missing flags routers without STACKS_AUTH_MIDDLEWARE; exempt and gated stay quiet" {
+  STACKS_AUTH_MIDDLEWARE=sso@docker run "$STACKS" lint --only traefik broken/ungated broken/gated broken/exempt broken/fwdgated
+  [ "$status" -eq 1 ]
+  finding ERROR broken/ungated traefik/auth-missing "router(s) ungated lack middleware sso@docker"
+  nofinding ERROR broken/gated traefik/auth-missing
+  nofinding ERROR broken/exempt traefik/auth-missing
+  nofinding ERROR broken/fwdgated traefik/auth-missing
+  nofinding ERROR broken/fwdgated traefik/auth-header-trust
+}
+
+@test "traefik: auth-missing is off when no auth middleware is configured; ~/.config/stacks/auth-middleware sets it" {
+  run "$STACKS" lint --only traefik broken/ungated
+  [[ "$output" != *"auth-missing"* ]]
+  mkdir -p "$HOME/.config/stacks"
+  printf 'sso@docker\n' > "$HOME/.config/stacks/auth-middleware"
+  run "$STACKS" lint --only traefik broken/ungated
+  finding ERROR broken/ungated traefik/auth-missing
+}
+
+@test "traefik: auth-header-trust fires for forward-proxy auth without the middleware, exempt or not" {
+  STACKS_AUTH_MIDDLEWARE=sso@docker run "$STACKS" lint --only traefik broken/fwdproxy
+  finding ERROR broken/fwdproxy traefik/auth-header-trust "reach it without sso@docker"
+  nofinding ERROR broken/fwdproxy traefik/auth-missing
+  run "$STACKS" lint --only traefik broken/fwdproxy
+  finding ERROR broken/fwdproxy traefik/auth-header-trust "without an auth middleware"
 }
 
 @test "homepage ruleset fires every rule on the broken fixture" {
@@ -317,6 +344,48 @@ needs_real_gum() {
   [[ "$output" == *"webapp: no configuration file provided"* ]]
 }
 
+@test "update: one confirmation for the batch, every image pulled before any stack comes up" {
+  export STACKS_WUD_URL=http://wud.test DOCKER_STUB_LOG="$BATS_TEST_TMPDIR/docker.log" GUM_LOG="$BATS_TEST_TMPDIR/gum.log"
+  run "$STACKS" update --no-lint webapp homepage
+  [ "$status" -eq 0 ]
+  grep -q 'ghcr.io/example/webapp:3.12.0' "$STACKS_ROOT/webapp/compose.yaml"
+  grep -q 'example/dashboard:1.1.0' "$STACKS_ROOT/homepage/compose.yaml"
+  [ "$(cat "$GUM_LOG")" = 'confirm: Apply?' ]
+  [ "$(grep -E ': compose (pull|up)' "$DOCKER_STUB_LOG")" = $'webapp: compose pull\nhomepage: compose pull\nwebapp: compose up -d\nhomepage: compose up -d' ]
+  [ "$(tail -n 3 <<<"$output")" = $'summary:\n  webapp: ok\n  homepage: ok' ]
+}
+
+@test "update: declining pulls and starts nothing" {
+  export STACKS_WUD_URL=http://wud.test DOCKER_STUB_LOG="$BATS_TEST_TMPDIR/docker.log" GUM_CONFIRM_RC=1
+  run "$STACKS" update --no-lint webapp homepage
+  [ "$status" -eq 0 ]
+  ! grep -qE ': compose (pull|up)' "$DOCKER_STUB_LOG"
+}
+
+@test "update: a stack whose pull fails is not recreated, the others still are" {
+  export STACKS_WUD_URL=http://wud.test DOCKER_STUB_LOG="$BATS_TEST_TMPDIR/docker.log" DOCKER_STUB_PULL_FAIL=webapp
+  run "$STACKS" update --no-lint webapp homepage
+  [ "$status" -eq 1 ]
+  [ "$(grep -E ': compose up' "$DOCKER_STUB_LOG")" = 'homepage: compose up -d' ]
+  [ "$(tail -n 3 <<<"$output")" = $'summary:\n  webapp: failed\n  homepage: ok' ]
+}
+
+@test "summary: status reports what each stack is doing, not that the command ran" {
+  needs_real_gum
+  run "$STACKS" status webapp homepage invalid
+  [ "$(tail -n 4 <<<"$output")" = $'summary:\n  webapp: running\n  homepage: running\n  invalid: no containers' ]
+  DOCKER_STUB_PS_STATUS='Exited (0) 2 hours ago' run "$STACKS" status webapp homepage
+  [ "$status" -eq 0 ]
+  [ "$(tail -n 3 <<<"$output")" = $'summary:\n  webapp: stopped\n  homepage: stopped' ]
+  DOCKER_STUB_PS_STATUS='Up 3 minutes (unhealthy)' run "$STACKS" status webapp homepage
+  [ "$(tail -n 3 <<<"$output")" = $'summary:\n  webapp: unhealthy\n  homepage: unhealthy' ]
+  # one of two containers down
+  DOCKER_STUB_PS_STATUS_1='Exited (1) 5 minutes ago' run "$STACKS" status webapp invalid
+  [ "$(tail -n 3 <<<"$output")" = $'summary:\n  webapp: partial (1/2 up)\n  invalid: no containers' ]
+  DOCKER_STUB_PS_STATUS='Restarting (1) 3 seconds ago' run "$STACKS" status webapp homepage
+  [ "$(tail -n 3 <<<"$output")" = $'summary:\n  webapp: restarting\n  homepage: restarting' ]
+}
+
 @test "summary: a multi-stack run ends with a 'summary:' block of 'stack: ok|failed' lines; a single stack has none" {
   needs_real_gum
   run "$STACKS" up --no-lint webapp homepage
@@ -330,7 +399,7 @@ needs_real_gum() {
   [ "$(tail -n 4 <<<"$output")" = $'summary:\n  broken: failed\n  invalid: failed\n  webapp: ok' ]
   # status: the table comes first, then the block
   run "$STACKS" status webapp homepage
-  [ "$(tail -n 3 <<<"$output")" = $'summary:\n  webapp: ok\n  homepage: ok' ]
+  [ "$(tail -n 3 <<<"$output")" = $'summary:\n  webapp: running\n  homepage: running' ]
   DOCKER_STUB_PS_FAIL='boom' run "$STACKS" status webapp homepage
   [ "$(tail -n 3 <<<"$output")" = $'summary:\n  webapp: failed\n  homepage: failed' ]
   run "$STACKS" up webapp
@@ -462,19 +531,55 @@ editor() {
   unset VISUAL
 }
 
-@test "new: creates compose.yaml, .env (600) and data/, and the template lints clean" {
+@test "new: creates an empty compose.yaml, .env (600) and data/, and it lints clean" {
   run "$STACKS" new fresh-app
   [ "$status" -eq 0 ]
   d=$STACKS_ROOT/fresh-app
   [ -f "$d/compose.yaml" ] && [ -d "$d/data" ] && [ -f "$d/.env" ]
   [ "$(stat -c %a "$d/.env" 2>/dev/null || stat -f %Lp "$d/.env")" = 600 ]
-  grep -q '^name: fresh-app$' "$d/compose.yaml"
-  grep -q 'container_name: fresh-app-app' "$d/compose.yaml"
+  [ "$(head -n1 "$d/compose.yaml")" = "name: fresh-app" ]
+  grep -q '^services: {} # replace {} with your services$' "$d/compose.yaml"
   run "$STACKS" lint fresh-app
   [ "$status" -eq 0 ]
   [[ "$output" == *"fresh-app: 0 error(s), 0 warning(s)"* ]]
   run "$STACKS" list
   [[ "$output" == *"fresh-app"* ]]
+  run "$STACKS" new true   # a name YAML would read as a boolean stays a string
+  [ "$(yq '.name | tag' "$STACKS_ROOT/true/compose.yaml")" = '!!str' ]
+}
+
+@test "new: no template unless asked for, even when one is configured" {
+  mkdir -p "$HOME/.config/stacks"
+  printf 'services:\n  s:\n    image: {{IMAGE}}\n' >"$HOME/.config/stacks/template.yaml"
+  run "$STACKS" new unasked
+  [ "$status" -eq 0 ]
+  grep -q '^services: {}' "$STACKS_ROOT/unasked/compose.yaml"
+  STACKS_TEMPLATE="$BATS_TEST_TMPDIR/nope.yaml" run "$STACKS" new unasked2
+  [ "$status" -eq 0 ]
+  grep -q '^services: {}' "$STACKS_ROOT/unasked2/compose.yaml"
+}
+
+@test "new: --set without a template, and empty option values, exit 2 and create nothing" {
+  run "$STACKS" new refused --set IMAGE=a:1
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"--set"*"--template"* ]]
+  for opt in --from= --template= --services=; do
+    run "$STACKS" new refused "$opt"
+    [ "$status" -eq 2 ] || { echo "accepted: $opt"; return 1; }
+  done
+  run "$STACKS" new refused --from ''
+  [ "$status" -eq 2 ]
+  [ ! -e "$STACKS_ROOT/refused" ]
+}
+
+@test "new --from: the built-in template gives a stack that lints clean" {
+  printf 'services:\n  app:\n    image: ghcr.io/example/builtin:1.0.0\n' >"$BATS_TEST_TMPDIR/min.yaml"
+  run "$STACKS" new builtin --from "$BATS_TEST_TMPDIR/min.yaml"
+  [ "$status" -eq 0 ]
+  grep -q 'container_name: builtin-app' "$STACKS_ROOT/builtin/compose.yaml"
+  run "$STACKS" lint builtin
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"builtin: 0 error(s), 0 warning(s)"* ]]
 }
 
 @test "new: refuses a name that exists and leaves it alone" {
@@ -555,7 +660,7 @@ EOF
 
 @test "new: asks for each {{FOO}} (once), uses the default on Enter, quotes awkward answers" {
   template
-  GUM_INPUT_IMAGE='ghcr.io/x/y: 1 #z' run "$STACKS" new asked
+  GUM_INPUT_IMAGE='ghcr.io/x/y: 1 #z' run "$STACKS" new asked --template "$STACKS_TEMPLATE"
   [ "$status" -eq 0 ]
   f=$STACKS_ROOT/asked/compose.yaml
   grep -q '^name: asked$' "$f"
@@ -572,7 +677,7 @@ EOF
 
 @test "new: --set answers without asking, and an unused --set is noted" {
   template
-  run "$STACKS" new setapp --set IMAGE=nginx:1 --set HOST=a.test --set NOPE=1
+  run "$STACKS" new setapp --template "$STACKS_TEMPLATE" --set IMAGE=nginx:1 --set HOST=a.test --set NOPE=1
   [ "$status" -eq 0 ]
   [[ "$output" == *"--set NOPE=... matched no placeholder"* ]]
   grep -qF 'Host(`a.test`)' "$STACKS_ROOT/setapp/compose.yaml"
@@ -585,32 +690,30 @@ EOF
 
 @test "new: no answer (ctrl-c, no tty) or an empty one creates nothing" {
   template
-  run "$STACKS" new nothing
+  run "$STACKS" new nothing --template "$STACKS_TEMPLATE"
   [ "$status" -eq 1 ]
   [[ "$output" == *"no value for IMAGE"* ]]
   [ ! -e "$STACKS_ROOT/nothing" ]
-  run "$STACKS" new nothing --set IMAGE=
+  run "$STACKS" new nothing --template "$STACKS_TEMPLATE" --set IMAGE=
   [ "$status" -eq 1 ]
   [ ! -e "$STACKS_ROOT/nothing" ]
-  run "$STACKS" new nothing --set $'IMAGE=a\nb'
+  run "$STACKS" new nothing --template "$STACKS_TEMPLATE" --set $'IMAGE=a\nb'
   [ "$status" -eq 1 ]
   [ ! -e "$STACKS_ROOT/nothing" ]
 }
 
-@test "new: template lookup: --template, STACKS_TEMPLATE, ~/.config/stacks/template.yaml, else built-in" {
+@test "new: template lookup when morphing: --template, STACKS_TEMPLATE, ~/.config/stacks/template.yaml" {
+  printf 'services:\n  w:\n    image: w:1\n' >"$BATS_TEST_TMPDIR/in.yaml"
   mkdir -p "$HOME/.config/stacks"
-  printf 'services:\n  s:\n    image: from-home:1\n' >"$HOME/.config/stacks/template.yaml"
-  run "$STACKS" new viahome
+  printf 'services:\n  s:\n    user: from-home\n' >"$HOME/.config/stacks/template.yaml"
+  run "$STACKS" new viahome --from "$BATS_TEST_TMPDIR/in.yaml"
   grep -q from-home "$STACKS_ROOT/viahome/compose.yaml"
-  printf 'services:\n  s:\n    image: from-env:1\n' >"$BATS_TEST_TMPDIR/env.yaml"
-  STACKS_TEMPLATE="$BATS_TEST_TMPDIR/env.yaml" run "$STACKS" new viaenv
+  printf 'services:\n  s:\n    user: from-env\n' >"$BATS_TEST_TMPDIR/env.yaml"
+  STACKS_TEMPLATE="$BATS_TEST_TMPDIR/env.yaml" run "$STACKS" new viaenv --from "$BATS_TEST_TMPDIR/in.yaml"
   grep -q from-env "$STACKS_ROOT/viaenv/compose.yaml"
-  printf 'services:\n  s:\n    image: from-flag:1\n' >"$BATS_TEST_TMPDIR/flag.yaml"
-  STACKS_TEMPLATE="$BATS_TEST_TMPDIR/env.yaml" run "$STACKS" new viaflag --template "$BATS_TEST_TMPDIR/flag.yaml"
+  printf 'services:\n  s:\n    user: from-flag\n' >"$BATS_TEST_TMPDIR/flag.yaml"
+  STACKS_TEMPLATE="$BATS_TEST_TMPDIR/env.yaml" run "$STACKS" new viaflag --from "$BATS_TEST_TMPDIR/in.yaml" --template "$BATS_TEST_TMPDIR/flag.yaml"
   grep -q from-flag "$STACKS_ROOT/viaflag/compose.yaml"
-  rm "$HOME/.config/stacks/template.yaml"
-  run "$STACKS" new builtin
-  grep -q 'container_name: builtin-app' "$STACKS_ROOT/builtin/compose.yaml"
   run "$STACKS" new missing --template "$BATS_TEST_TMPDIR/nope.yaml"
   [ "$status" -eq 1 ]
   [[ "$output" == *"template not found"* ]]
@@ -710,6 +813,51 @@ EOF
   f=$STACKS_ROOT/envm/compose.yaml
   [ "$(yq '.services.w.environment.API_KEY' "$f")" = '${API_KEY:?set it}' ]
   [ "$(yq '.services.w.environment.DB_PASSWORD' "$f")" = '${DB_PASSWORD:?set it in .env}' ]
+}
+
+@test "new --from: the file is block style, not one flow-style line, for a services-only or flow-style input" {
+  # nothing but "services:" leaves an empty {} to merge; a service may be written as {image: x}
+  printf 'services:\n  swing:\n    image: ghcr.io/x/swing:1.0.0\n    ports:\n      - "1970:1970"\n    environment:\n      - A=b\n' >"$BATS_TEST_TMPDIR/only.yaml"
+  run "$STACKS" new swing --from "$BATS_TEST_TMPDIR/only.yaml"
+  [ "$status" -eq 0 ]
+  f=$STACKS_ROOT/swing/compose.yaml
+  [ "$(head -n1 "$f")" = "name: swing" ]
+  ! grep -qE '^[{]|^services: *[{]|^  [a-z]+: *[{]' "$f"
+  [ "$(yq '.services.swing.container_name' "$f")" = swing-swing ]
+  printf 'services: {web: {image: "w:1"}, db: {image: "d:1"}}\n' >"$BATS_TEST_TMPDIR/flow.yaml"
+  run "$STACKS" new flowy --from-stdin <"$BATS_TEST_TMPDIR/flow.yaml"
+  [ "$status" -eq 0 ]
+  f=$STACKS_ROOT/flowy/compose.yaml
+  [ "$(head -n1 "$f")" = "name: flowy" ]
+  grep -q '^  web:$' "$f" && grep -q '^  db:$' "$f"
+  ! grep -qE '^[{]|^services: *[{]' "$f"
+}
+
+@test "new: {{@key}} is the service's own merged value, so a label follows the input's container_name" {
+  cat >"$BATS_TEST_TMPDIR/ref.yaml" <<'EOF'
+services:
+  app:
+    container_name: {{NAME}}-{{SERVICE}}
+    image: {{IMAGE}}
+    labels:
+      - homepage.container={{@container_name}}
+      - homepage.siteMonitor=http://{{@container_name}}:8080
+EOF
+  printf 'services:\n  swing:\n    container_name: swingmusic\n    image: s:1\n  other:\n    image: o:1\n' >"$BATS_TEST_TMPDIR/refin.yaml"
+  run "$STACKS" new refs --template "$BATS_TEST_TMPDIR/ref.yaml" --from "$BATS_TEST_TMPDIR/refin.yaml"
+  [ "$status" -eq 0 ]
+  f=$STACKS_ROOT/refs/compose.yaml
+  [ "$(yq '.services.swing.labels."homepage.container"' "$f")" = swingmusic ]
+  [ "$(yq '.services.swing.labels."homepage.siteMonitor"' "$f")" = http://swingmusic:8080 ]
+  [ "$(yq '.services.other.labels."homepage.container"' "$f")" = refs-other ]
+  run "$STACKS" new refs2 --template "$BATS_TEST_TMPDIR/ref.yaml" --set IMAGE=a:1
+  [ "$status" -eq 0 ]
+  [ "$(yq '.services.app.labels."homepage.container"' "$STACKS_ROOT/refs2/compose.yaml")" = refs2-app ]
+  printf 'services:\n  app:\n    image: a:1\n    labels:\n      - x={{@nosuch}}\n' >"$BATS_TEST_TMPDIR/badref.yaml"
+  run "$STACKS" new refs3 --template "$BATS_TEST_TMPDIR/badref.yaml"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"nosuch"* ]]
+  [ ! -e "$STACKS_ROOT/refs3" ]
 }
 
 @test "new --from: IMAGE is only asked when some service lacks an image" {
@@ -845,7 +993,8 @@ if [ "$n" = 0 ]; then printf "services: [broken\n" >"$1"; else cp "'"$STACKS_ROO
 }
 
 @test "edit: warnings alone do not block the save" {
-  "$STACKS" new warnme >/dev/null
+  printf 'services:\n  app:\n    image: ghcr.io/example/warnme:1.0.0\n' >"$BATS_TEST_TMPDIR/min.yaml"
+  "$STACKS" new warnme --from "$BATS_TEST_TMPDIR/min.yaml" >/dev/null
   editor ed.sh 'grep -v cap_drop "$1" >"'"$BATS_TEST_TMPDIR"'/w" && cat "'"$BATS_TEST_TMPDIR"'/w" >"$1"'
   run "$STACKS" edit warnme
   [ "$status" -eq 0 ]

@@ -3,16 +3,19 @@
 #:
 #: Actions:
 #:   status                      one table of every container: stack, service, image,
-#:                               status, ports (no containers shows as such)
+#:                               status, ports (no containers shows as such); several
+#:                               stacks end with each one's state (running, stopped, ...)
 #:   down | pull                 docker compose down / pull in each stack
 #:   up | update                 bring stacks up (update: bump image tags from WUD
-#:                               first); gated on lint errors
+#:                               first, one confirmation, images pulled before any
+#:                               stack is recreated); gated on lint errors
 #:   prune                       docker image prune
 #:   list                        print the stacks found under STACKS_ROOT, one per line
-#:   new <name> [--from FILE]    create a stack: STACKS_ROOT/<name>/ with a compose.yaml, an
-#:                               empty .env and a data/ directory. The compose file comes
-#:                               from the template, asking for each {{FOO}} in it; or, with
-#:                               --from, from FILE with the template applied to each service
+#:   new <name> [options]        create a stack: STACKS_ROOT/<name>/ with a compose.yaml, an
+#:                               empty .env and a data/ directory. The compose file is
+#:                               empty, unless it comes from a template (--template, asking
+#:                               for each {{FOO}} in it) or from FILE with the template
+#:                               applied to each service (--from, --from-stdin)
 #:   edit <name>                 edit a stack's compose file in $VISUAL / $EDITOR (else vi),
 #:                               lint it before saving (like visudo)
 #:   lint                        check stacks against the rulesets
@@ -23,12 +26,13 @@
 #:   --only a,b      lint: run only these rulesets
 #:                   (wud, traefik, homepage, security, socket-proxy)
 #:   -v              lint: also show INFO findings
-#:   --from FILE     new: morph this compose file into the template
+#:   --from FILE     new: morph this compose file into the template (--template, else
+#:                   $STACKS_TEMPLATE, else ~/.config/stacks/template.yaml, else the
+#:                   built-in one)
 #:   --from-stdin    new: the same, reading the compose file from stdin (paste, then
 #:                   Ctrl-D, or pipe it); a ```yaml fence around it is dropped
 #:   --services a,b  new --from: apply the template to these services only (default all)
-#:   --template FILE new: use this template (else $STACKS_TEMPLATE, else
-#:                   ~/.config/stacks/template.yaml, else the built-in one)
+#:   --template FILE new: build the stack from this template, or morph with it
 #:   --set FOO=bar   new: answer {{FOO}} without asking (repeatable)
 #:   --no-lint       up, update: skip the lint gate
 #:   -h, --help      show this help
@@ -40,8 +44,10 @@
 #: Environment:
 #:   STACKS_ROOT      directory of stacks, one per subdirectory (default ~/custom_apps)
 #:   STACKS_RULES     rules directory (default: rules/ next to this script)
-#:   STACKS_TEMPLATE  template for new (default ~/.config/stacks/template.yaml)
+#:   STACKS_TEMPLATE  template for new --from (default ~/.config/stacks/template.yaml)
 #:   STACKS_WUD_URL   WUD base URL for update (or one line in ~/.config/stacks/wud-url)
+#:   STACKS_AUTH_MIDDLEWARE  middleware every router must carry, e.g. sso@docker
+#:                    (or one line in ~/.config/stacks/auth-middleware); unset = no check
 #:   VISUAL, EDITOR   editor for edit (VISUAL first, then EDITOR, then vi)
 #:   NO_COLOR         disable color (gum honors it)
 #:   update reads the WUD auth header from ~/.config/stacks/wud-auth.
@@ -79,6 +85,8 @@ need yq
 root=${STACKS_ROOT:-$HOME/custom_apps}
 rules=${STACKS_RULES:-$here/rules}
 wud=${STACKS_WUD_URL:-$(cat "$HOME/.config/stacks/wud-url" 2>/dev/null || true)}
+STACKS_AUTH_MIDDLEWARE=${STACKS_AUTH_MIDDLEWARE:-$(head -n1 "$HOME/.config/stacks/auth-middleware" 2>/dev/null || true)}
+export STACKS_AUTH_MIDDLEWARE   # read by rules/traefik.yq
 actions=(status up down pull update prune lint fmt)
 rulesets=(wud traefik homepage security socket-proxy)
 
@@ -322,6 +330,20 @@ SUBST_YQ='(.. | select(kind == "scalar" and tag == "!!str")) |= (split(strenv(P)
   | (.. | select(kind == "map")) |= with_entries(.key |= (split(strenv(P)) | join(strenv(V))))'
 ph_subst() { P="__STK_$2__" V=$3 yq -i "$SUBST_YQ" "$1"; }   # ph_subst FILE NAME VALUE
 
+# {{@key}} in a template means "this service's own value of key", resolved once the
+# service is merged (so a label can follow the input's container_name, not the template's).
+# ph_refs FILE: FILE holds one service.
+ph_refs() {
+  local f=$1 r key val
+  while IFS= read -r r; do
+    key=${r#__STKREF_}; key=${key%__}
+    val=$(K=$key yq '.[strenv(K)] | select(kind == "scalar")' "$f")
+    { [ -n "$val" ] && [ "$val" != null ]; } || { echo "{{@$key}}: the service has no \"$key\"" >&2; return 1; }
+    P=$r V=$val yq -i "$SUBST_YQ" "$f" || return 1
+  done < <(yq '(.. | select(kind == "scalar" and tag == "!!str")), (.. | select(kind == "map") | keys | .[])' "$f" |
+    grep -oE '__STKREF_[a-z_]+__' | awk '!seen[$0]++' || true)
+}
+
 # Build the new compose file in $work/out.yaml without touching the stack directory.
 # Without --from the template is the file; with it, each input service is the template's
 # one service with the input's own keys on top (input wins; maps such as labels merge,
@@ -332,12 +354,17 @@ new_build() {
   local raw=$work/template.raw t=$work/template.yaml o=$work/out.yaml in=$work/in.yaml
   local err p n v k nsvc svcs=() ask=() known
 
+  if [ "$empty" = 1 ]; then
+    N=$name yq -n '.name = strenv(N) | .services = {} | .services line_comment = "replace {} with your services"' >"$o"
+    return
+  fi
   if [ -n "$tplfile" ]; then cat -- "$tplfile" >"$raw"; else new_builtin_template >"$raw"; fi
   while IFS= read -r p; do
     p=${p#\{\{}; p=${p%\}\}}; n=${p%%:*}
     [ -n "${dflt[$n]+x}" ] || { p=${p#*:}; dflt[$n]=${p//%NAME%/$name}; }
   done < <(grep -oE '\{\{[A-Z][A-Z0-9_]*:[^}]*\}\}' "$raw" || true)
   sed -E -e 's/\{\{HOMEPAGE_/__STKHP__/g' \
+         -e 's/\{\{@([a-z_]+)\}\}/__STKREF_\1__/g' \
          -e 's/\{\{([A-Z][A-Z0-9_]*)(:[^}]*)?\}\}/__STK_\1__/g' "$raw" >"$t.in"
   err=$(yq -e '.services | kind == "map" and length > 0' "$t.in" 2>&1 >/dev/null) || {
     echo "template ${tplfile:-(built-in)}: needs a services map with at least one service${err:+: ${err%%$'\n'*}}" >&2; return 1; }
@@ -349,6 +376,9 @@ new_build() {
     mapfile -t svcs < <(yq '.services | keys | .[]' "$t")
     for k in "${svcs[@]}"; do
       K=$k P=__STK_SERVICE__ V=$k yq -i '.services[strenv(K)] |= ('"$SUBST_YQ"')' "$o"
+      K=$k yq '.services[strenv(K)]' "$o" >"$work/q.yaml"
+      ph_refs "$work/q.yaml" || return 1
+      K=$k M=$work/q.yaml yq -i '.services[strenv(K)] = load(strenv(M))' "$o" || return 1
     done
   else
     err=$(yq -e '.services | kind == "map" and length > 0' "$from" 2>&1 >/dev/null) || {
@@ -381,12 +411,16 @@ new_build() {
       else
         cp "$work/sk.yaml" "$work/m.yaml"   # a service written as "db:" with nothing under it
       fi
+      ph_refs "$work/m.yaml" || return 1
       K=$k M=$work/m.yaml yq -i '.services[strenv(K)] = load(strenv(M))' "$o" || return 1
     done
     N=$name O=$o yq -n '.name = strenv(N) | .services = load(strenv(O)).services' >"$work/base.yaml"
     yq 'del(.services)' "$o" >"$work/orest.yaml"
     yq eval-all 'select(fi == 0) * select(fi == 1) * select(fi == 2)' \
-      "$work/base.yaml" "$work/trest.yaml" "$work/orest.yaml" | N=$name yq '.name = strenv(N)' >"$work/merged.yaml" || return 1
+      "$work/base.yaml" "$work/trest.yaml" "$work/orest.yaml" |
+      # Block style for every map: an empty rest of the input ("{}") or a service written as
+      # {image: x} would otherwise turn the whole merged file into one flow-style line.
+      N=$name yq '.name = strenv(N) | (.. | select(kind == "map")) style = ""' >"$work/merged.yaml" || return 1
     mv "$work/merged.yaml" "$o"
     # Relative paths in the source resolve against its directory, not the new stack's.
     # shellcheck disable=SC2016  # $s is a yq variable
@@ -419,7 +453,7 @@ new_build() {
 }
 
 do_new() {
-  local name='' from='' from_label='' from_stdin=0 only='' tplfile='' opt val dir work pos=() notes
+  local name='' from='' from_label='' from_stdin=0 only='' tplfile='' empty=0 opt val dir work pos=() notes
   local -A answers=() dflt=() used=()
   while [ $# -gt 0 ]; do
     case $1 in
@@ -431,6 +465,7 @@ do_new() {
       -*) echo "unknown option: $1 (try: stacks --help)" >&2; return 2 ;;
       *) pos+=("$1"); shift; continue ;;
     esac
+    [ -n "$val" ] || { echo "$opt needs a value" >&2; return 2; }
     case $opt in
       --from) from=$val ;;
       --template) tplfile=$val ;;
@@ -441,18 +476,22 @@ do_new() {
         answers[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]} ;;
     esac
   done
-  [ ${#pos[@]} -eq 1 ] || { echo "usage: stacks new <name> [--from compose.yaml] [--template FILE] [--set NAME=value]..." >&2; return 2; }
+  [ ${#pos[@]} -eq 1 ] || { echo "usage: stacks new <name> [--from compose.yaml | --from-stdin] [--template FILE] [--set NAME=value]..." >&2; return 2; }
   name=${pos[0]}
   [[ $name =~ ^[a-z0-9][a-z0-9_-]*$ ]] && [ "$name" != all ] || {
     echo "invalid stack name: $name (lowercase letters, digits, - and _; not 'all')" >&2; return 2; }
   [ "$from_stdin" = 0 ] || [ -z "$from" ] || { echo "use --from FILE or --from-stdin, not both" >&2; return 2; }
   [ -z "$only" ] || [ -n "$from" ] || [ "$from_stdin" = 1 ] || { echo "--services needs --from or --from-stdin" >&2; return 2; }
+  # a template is only applied when asked for; otherwise the stack starts empty
+  [ -n "$tplfile$from" ] || [ "$from_stdin" = 1 ] || empty=1
+  [ "$empty" = 0 ] || [ -z "${answers[*]+set}" ] || {
+    echo "--set fills template placeholders: it needs --template, --from or --from-stdin" >&2; return 2; }
   [ -d "$root" ] || { echo "$root does not exist: create it, or set STACKS_ROOT" >&2; return 1; }
   dir=$root/$name
   [ ! -e "$dir" ] || { echo "$name already exists in $root" >&2; return 1; }
   [ -z "$from" ] || [ -f "$from" ] || { echo "$from: no such file" >&2; return 1; }
   [ -f "$rules/normalize.yq" ] && [ -f "$rules/sort-labels.yq" ] || { echo "rules not found in $rules" >&2; return 1; }
-  tplfile=$(new_template_file "$tplfile") || return 1
+  [ "$empty" = 1 ] || tplfile=$(new_template_file "$tplfile") || return 1
 
   # Everything is built and asked for in a scratch directory first, so a failure or
   # Ctrl-C creates nothing under STACKS_ROOT.
@@ -610,11 +649,41 @@ do_status() {
       NR == FNR { if ($2 != "") h[$1] = $2; next }
       { print $0, (($2 in h) ? h[$2] : "-") }' <(printf '%s\n' "$hosts") -
 }
+# stack_state: do_status rows of one stack on stdin -> one word for the summary
+# (running, stopped, unhealthy, ...), so the summary says what the stack is doing
+# rather than that the command ran.
+stack_state() {
+  awk -F'\t' '
+    $4 == "no containers" { none = 1; next }
+    { n++ }
+    $4 ~ /^Up/ {
+      if ($4 ~ /unhealthy/) bad++
+      else if ($4 ~ /health: starting/) starting++
+      else if ($4 ~ /Paused/) paused++
+      next
+    }
+    $4 ~ /^Restarting/ { restarting++; next }
+    { down++ }
+    END {
+      if (none) print "no containers"
+      else if (bad) print "unhealthy"
+      else if (restarting) print "restarting"
+      else if (down == n) print "stopped"
+      else if (down) printf "partial (%d/%d up)\n", n - down, n
+      else if (starting) print "starting"
+      else if (paused) print "paused"
+      else print "running"
+    }'
+}
 do_up()     { lint_gate || return 1; docker compose up -d; }
 do_down()   { docker compose down; }
 do_pull()   { docker compose pull; }
 do_lint()   { lint_report "${LINT_SERVICE:-}"; }
-do_update() {
+# update runs in phases so a batch asks once and nothing goes down before its image is
+# there: update_edit bumps the tags WUD reports for one stack and shows the diff (run for
+# every stack first), then one confirmation, then lint and pull for every stack, and only
+# then do_update brings each stack up.
+update_edit() {
   local name tag dir old file
   while read -r name tag; do
     dir=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$name" 2>/dev/null)
@@ -625,10 +694,8 @@ do_update() {
     done
   done < <(yq -p=json -oy '.[] | select(.updateAvailable and .updateKind.kind == "tag") | .name + " " + .updateKind.remoteValue' <<<"$json")
   git --no-pager diff -- .
-  gum confirm "Apply?" || return 0
-  lint_gate || return 1
-  docker compose up -d --pull always
 }
+do_update() { docker compose up -d; }
 
 cmd=${1:-}; shift || true
 case $cmd in
@@ -698,6 +765,24 @@ fi
 [ "$cmd" != down ] || gum confirm "Take down: ${targets[*]}?" || exit
 echo "+ stacks $cmd ${targets[*]}" >&2
 
+# update: edit and diff every stack first, ask once for the whole batch, then lint and
+# pull every stack's images before any stack is recreated. A stack that fails either
+# step is left running as it was; the loop below reports it as failed.
+blocked=
+if [ "$cmd" = update ]; then
+  for s in "${targets[@]}"; do
+    case $s in */*) continue;; esac   # the loop below rejects these
+    gum style --bold --foreground 212 "== $s"
+    (cd "$root/$s" && update_edit)
+  done
+  gum confirm "Apply?" || exit 0
+  for s in "${targets[@]}"; do
+    case $s in */*) continue;; esac
+    gum style --bold --foreground 212 "== $s (pull)"
+    (cd "$root/$s" && lint_gate && docker compose pull) || blocked+=" $s "
+  done
+fi
+
 rc=0
 rows=
 results=()
@@ -707,8 +792,9 @@ for s in "${targets[@]}"; do
   if [ -n "$svc" ] && [ "$cmd" != lint ]; then
     echo "$s/$svc: service targets only work with lint" >&2; rc=1; results+=("$target: failed"); continue
   fi
+  if [[ "$blocked" == *" $s "* ]]; then rc=1; results+=("$target: failed"); continue; fi
   if [ "$cmd" = status ]; then
-    if out=$(cd "$root/$s" && do_status); then results+=("$target: ok"); else rc=1; results+=("$target: failed"); fi
+    if out=$(cd "$root/$s" && do_status); then results+=("$target: $(stack_state <<<"$out")"); else rc=1; results+=("$target: failed"); fi
     [ -z "$out" ] || rows+=$out$'\n'
     continue
   fi
@@ -722,7 +808,8 @@ if [ ${#results[@]} -gt 1 ]; then
   gum style --bold "summary:" >&2
   for line in "${results[@]}"; do
     case $line in
-      *": ok") gum style --foreground 2 "  $line" >&2 ;;
+      *": ok"|*": running") gum style --foreground 2 "  $line" >&2 ;;
+      *": no containers"|*": stopped"|*": starting"|*": paused") gum style --foreground 3 "  $line" >&2 ;;
       *) gum style --foreground 1 "  $line" >&2 ;;
     esac
   done

@@ -154,6 +154,46 @@ services:
       - homepage.container=sc
       - homepage.siteMonitor=https://status.example.org
 
+  ungated:
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.ungated.rule=Host(`ungated.example.com`)
+      - traefik.http.routers.ungated.entrypoints=web
+      - traefik.http.routers.ungated.middlewares=ratelimit@docker
+      - traefik.http.services.ungated.loadbalancer.server.port=80
+  gated:
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.gated.rule=Host(`gated.example.com`)
+      - traefik.http.routers.gated.entrypoints=web
+      - traefik.http.routers.gated.middlewares=ratelimit@docker, sso@docker
+      - traefik.http.services.gated.loadbalancer.server.port=80
+  exempt:
+    labels:
+      - stacks.auth.exempt=native OIDC
+      - traefik.enable=true
+      - traefik.http.routers.exempt.rule=Host(`exempt.example.com`)
+      - traefik.http.routers.exempt.entrypoints=web
+      - traefik.http.services.exempt.loadbalancer.server.port=80
+  fwdproxy:
+    environment:
+      - LOGVIEW_AUTH_PROVIDER=forward-proxy
+    labels:
+      - stacks.auth.exempt=has its own login
+      - traefik.enable=true
+      - traefik.http.routers.fwdproxy.rule=Host(`fwdproxy.example.com`)
+      - traefik.http.routers.fwdproxy.entrypoints=web
+      - traefik.http.services.fwdproxy.loadbalancer.server.port=80
+  fwdgated:
+    environment:
+      LOGVIEW_AUTH_PROVIDER: forward-proxy
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.fwdgated.rule=Host(`fwdgated.example.com`)
+      - traefik.http.routers.fwdgated.entrypoints=web
+      - traefik.http.routers.fwdgated.middlewares=sso
+      - traefik.http.services.fwdgated.loadbalancer.server.port=80
+
 networks:
   edge:
     external: true
