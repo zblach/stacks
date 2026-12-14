@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Test stub for curl: the WUD containers list, with an update pending for webapp-app and homepage-app.
+cat <<'JSON'
+[{"name":"webapp-app","updateAvailable":true,"updateKind":{"kind":"tag","localValue":"3.11.0","remoteValue":"3.12.0"}},
+ {"name":"homepage-app","updateAvailable":true,"updateKind":{"kind":"tag","localValue":"1.0.0","remoteValue":"1.1.0"}}]
+JSON
