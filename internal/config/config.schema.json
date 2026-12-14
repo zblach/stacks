@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "stacks configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "root": { "type": "string", "description": "Directory containing one Compose stack per subdirectory." },
+    "compose": {
+      "type": "object", "additionalProperties": false,
+      "properties": { "command": { "type": "array", "items": { "type": "string" }, "minItems": 1 } }
+    },
+    "traefik": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "description": "Enable or disable Traefik lint rules. If omitted, stacks detects Traefik from labels or settings." },
+        "require": {
+          "type": "array", "description": "Every public Traefik router must satisfy each requirement. Omitted defaults to forwardAuth; an empty list disables this requirement.",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "properties": { "name": { "type": "string", "minLength": 1 }, "kind": { "type": "string", "minLength": 1 } },
+            "oneOf": [ { "required": ["name"], "not": { "required": ["kind"] } }, { "required": ["kind"], "not": { "required": ["name"] } } ]
+          }
+        }
+      }
+    },
+    "homepage": {
+      "type": "object", "additionalProperties": false,
+      "properties": { "config": { "type": "string", "description": "Homepage config directory containing docker.yaml and settings.yaml." } }
+    },
+    "updates": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "source": { "enum": ["registry", "wud"], "default": "registry" },
+        "wud": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "url": { "type": "string" },
+            "auth_header_file": { "type": "string", "description": "Path to a file containing the WUD Authorization header." },
+            "pin_major": { "type": "boolean", "default": true }
+          }
+        }
+      }
+    },
+    "style": {
+      "type": "object", "additionalProperties": false,
+      "description": "Traefik conventions used by new and settle --fix. Empty values are learned from existing stacks.",
+      "properties": {
+        "network": { "type": "string" },
+        "entrypoint": { "type": "string" },
+        "host": { "type": "string", "description": "Host pattern; {name} is replaced by the stack name." },
+        "router_name": { "type": "string", "description": "Router name pattern; {name} is replaced by the stack name." },
+        "middlewares": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "lint": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "rules_dirs": { "type": "array", "items": { "type": "string" } },
+        "disable": { "type": "array", "items": { "type": "string" }, "description": "Ruleset names or rule IDs to disable." },
+        "levels": { "type": "object", "additionalProperties": { "enum": ["error", "warn", "info", "ERROR", "WARN", "INFO"] } }
+      }
+    }
+  }
+}
