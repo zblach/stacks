@@ -195,6 +195,28 @@ func TestSourcePositions(t *testing.T) {
 	}
 }
 
+func TestComposeOverrideIsEffectiveSource(t *testing.T) {
+	root := t.TempDir()
+	writeStack(t, root, "s", "services:\n  app:\n    image: example/app:1\n    labels:\n      example.base: yes\n")
+	override := filepath.Join(root, "s", "compose.override.yaml")
+	if err := os.WriteFile(override, []byte("services:\n  app:\n    image: example/app:2\n    labels:\n      example.override: yes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := load(t, root).Get("s")
+	if got := s.ServiceOrder; !reflect.DeepEqual(got, []string{"app"}) {
+		t.Fatalf("service order = %v", got)
+	}
+	if got := s.Resolved.Services["app"].Image; got != "example/app:2" {
+		t.Fatalf("resolved image = %q", got)
+	}
+	if got := s.Source.Node("services", "app", "image").Value; got != "example/app:2" {
+		t.Fatalf("effective source image = %q", got)
+	}
+	if got := s.Source.LabelPos("app", "example.override").Line; got != 5 {
+		t.Fatalf("override label position line = %d, want 5", got)
+	}
+}
+
 func TestUnsetVariableWarning(t *testing.T) {
 	root := t.TempDir()
 	writeStack(t, root, "s", "services:\n  a:\n    image: x:1\n    environment:\n      X: $${TOKEN}\n      TOK: ${TOKEN}\n")

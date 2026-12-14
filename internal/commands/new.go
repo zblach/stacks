@@ -14,7 +14,7 @@ import (
 
 var stackName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
-const pasteHint = "# Paste a compose file here (an upstream sample is fine), save and quit.\n# stacks then fixes it up to house style: proxy, auth, wud, socket proxy, hardening.\n"
+const pasteHint = "# Paste a compose file here (an upstream sample is fine), save and quit.\n# stacks then applies house style, configured tracker metadata, socket proxy, and hardening.\n"
 
 func newNew(g *globals) *cobra.Command {
 	var (
@@ -27,7 +27,8 @@ func newNew(g *globals) *cobra.Command {
 		Long: `new opens your editor on a scratch file. Paste an upstream compose sample, save
 and quit, and stacks fixes it up to the house style it learned from your other
 stacks (see 'stacks settle --fix'): the HTTP port routed through Traefik behind your
-middlewares instead of published, wud labels, docker.sock swapped for a read-only
+middlewares instead of published, configured tracker metadata where applicable,
+docker.sock swapped for a read-only
 socket proxy, hardening, literal secrets moved to .env. You see one diff and the
 notes, then write, edit the paste again, or discard.
 

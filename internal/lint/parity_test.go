@@ -157,6 +157,58 @@ func TestWudRuleset(t *testing.T) {
 	r.has(anyLevel, "broken/badregex", "wud/tag-include", "")
 }
 
+func TestWudRulesetActivation(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "app", "compose.yaml"), "services:\n  app:\n    image: nginx:1.27.0\n")
+	r := lint(t, root, nil, nil)
+	if strings.Contains(strings.Join(r.lines, "\n"), "wud/") {
+		t.Fatalf("WUD findings without WUD selection or labels:\n%s", strings.Join(r.lines, "\n"))
+	}
+
+	write(t, filepath.Join(root, "app", "compose.yaml"), "services:\n  app:\n    image: nginx:1.27.0\n    labels:\n      wud.watch: \"true\"\n")
+	r = lint(t, root, nil, nil)
+	r.has("WARN", "app/app", "wud/tag-include-missing", "")
+
+	cfg := &config.Config{}
+	cfg.Updates.Source = "wud"
+	w, err := workspace.Load(context.Background(), root, workspace.Options{Env: []string{"HOME=/home/test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !detectedIntegrations(w, facts.Derive(w), cfg, &facts.HomepageConfig{})["wud"] {
+		t.Fatal("selected WUD source did not activate its ruleset")
+	}
+}
+
+func TestDisabledIntegrationDoesNotInvalidateItsSettings(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "app", "compose.yaml"), `services:
+  app:
+    image: nginx:1.27.0
+    labels:
+      traefik.enable: "true"
+    x-stacks:
+      auth:
+        exempt: native auth
+`)
+	w, err := workspace.Load(context.Background(), root, workspace.Options{Env: []string{"HOME=/home/test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{}
+	disabled := false
+	cfg.Traefik.Enabled = &disabled
+	res, err := Check(w, cfg, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range res.Findings {
+		if strings.HasPrefix(f.Rule, "traefik/") || f.Rule == "x-stacks/unknown-key" {
+			t.Errorf("disabled provider produced finding: %+v", f)
+		}
+	}
+}
+
 func TestTraefikRuleset(t *testing.T) {
 	root := fixtureRoot(t)
 	// CHANGED: traefik/published-port is replaced by ports/undeclared (any service).

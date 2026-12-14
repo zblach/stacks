@@ -16,12 +16,22 @@ import (
 type Options struct {
 	Stack string
 	Style Style
+	// Metadata is an optional provider that adds integration-specific labels or
+	// other metadata. The core fix package only applies the returned metadata.
+	Metadata MetadataProvider
 	// Env is the stack's current .env, so a moved secret neither clobbers nor
 	// duplicates a key. Values are compared, never printed.
 	Env map[string]string
 	// AskPort picks the container port that serves HTTP when the ports don't say
 	// (options are container ports; "" means none). Nil: no question, no router.
 	AskPort func(service string, options []string) (string, error)
+}
+
+// MetadataProvider describes optional Compose metadata for one image. A
+// provider can inspect labels already present and return its own additions.
+type MetadataProvider interface {
+	Labels(image string, current map[string]string) (map[string]string, []string)
+	CopyLabels(current map[string]string) map[string]string
 }
 
 // Result of Apply.
@@ -31,7 +41,7 @@ type Result struct {
 	Notes []string          // what changed, and what's left for a human
 }
 
-// Apply brings data (a whole compose file) up to house style.
+// Apply normalizes a Compose file and optionally delegates metadata to a provider.
 func Apply(data []byte, o Options) (*Result, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
@@ -98,11 +108,11 @@ func Apply(data []byte, o Options) (*Result, error) {
 	if f.hardened {
 		f.note("if a service fails to start with cap_drop: [ALL], add back what it needs with cap_add (often CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID)")
 	}
-	// wud last, so a socket proxy added above gets its labels too.
+	// Update tracking runs last, so a socket proxy added above can be included too.
 	for _, name := range keys(svcs) {
 		if _, svc := get(svcs, name); svc.Kind == yaml.MappingNode {
 			normalizeLabels(svc)
-			f.wud(name, svc)
+			f.applyMetadata(name, svc)
 		}
 	}
 	blockStyle(root)
@@ -165,7 +175,7 @@ func (f *fixer) knobs(name string, svc *yaml.Node) {
 	}
 }
 
-// containerName: fixed names, which stacks update, WUD and Homepage key on. One
+// containerName: fixed names, which integrations and Homepage may key on. One
 // service gets the stack's name; several get stack-service.
 func (f *fixer) containerName(name string, svc *yaml.Node, n int) {
 	if _, cn := get(svc, "container_name"); cn != nil {
@@ -309,8 +319,16 @@ func (f *fixer) socketProxy(name string, svc *yaml.Node) error {
 		if _, l := get(proxy, "labels"); l != nil {
 			normalizeLabels(proxy)
 			_, l = get(proxy, "labels")
+			current := map[string]string{}
+			for i := 0; i+1 < len(l.Content); i += 2 {
+				current[l.Content[i].Value] = l.Content[i+1].Value
+			}
+			kept := map[string]string{}
+			if f.o.Metadata != nil {
+				kept = f.o.Metadata.CopyLabels(current)
+			}
 			for _, k := range keys(l) {
-				if !strings.HasPrefix(k, "wud.") {
+				if _, keep := kept[k]; !keep {
 					del(l, k)
 				}
 			}
@@ -499,10 +517,8 @@ func (f *fixer) oidcHint(name string, svc *yaml.Node) {
 	}
 }
 
-// wud adds wud.watch and a tag filter that matches the image's own tag: pinned to
-// its major when the workspace does that, the digest watched for a floating tag.
-func (f *fixer) wud(name string, svc *yaml.Node) {
-	if !f.o.Style.WUD {
+func (f *fixer) applyMetadata(name string, svc *yaml.Node) {
+	if f.o.Metadata == nil {
 		return
 	}
 	img := imageOf(svc)
@@ -510,49 +526,30 @@ func (f *fixer) wud(name string, svc *yaml.Node) {
 		return
 	}
 	_, labels := get(svc, "labels")
-	if labels == nil {
-		labels = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		set(svc, "labels", labels)
-	}
-	if _, w := get(labels, "wud.watch"); w != nil {
-		return
-	}
-	set(labels, "wud.watch", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "true"})
-	tag := tagOf(img)
-	switch {
-	case strings.Contains(img, "${"):
-		f.note("%s: wud.watch added; the image uses a variable, so add wud.tag.include by hand", name)
-	case tag == "" || tag == "latest":
-		f.note("%s: wud.watch added; pin a version tag (not :latest), then add wud.tag.include", name)
-	case len(digits.FindAllString(tag, -1)) < 2:
-		set(labels, "wud.watch.digest", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "true"})
-		set(labels, "wud.tag.include", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "^" + regexp.QuoteMeta(tag) + "$$"})
-		f.note("%s: floating tag %s: WUD watches its digest", name, tag)
-	default:
-		set(labels, "wud.tag.include", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: tagFilter(tag, f.o.Style.PinMajor)})
-		f.note("%s: wud labels, tag filter %s", name, tagFilter(tag, f.o.Style.PinMajor))
-	}
-}
-
-var digits = regexp.MustCompile(`\d+`)
-
-// tagFilter is the regexp (with Compose's $$) for tags shaped like tag; pinMajor
-// keeps the first number literal: v3.0.0 -> ^v3\.\d+\.\d+$$.
-func tagFilter(tag string, pinMajor bool) string {
-	locs := digits.FindAllStringIndex(tag, -1)
-	var b strings.Builder
-	prev := 0
-	for i, l := range locs {
-		b.WriteString(regexp.QuoteMeta(tag[prev:l[0]]))
-		if i == 0 && pinMajor {
-			b.WriteString(tag[l[0]:l[1]])
-		} else {
-			b.WriteString(`\d+`)
+	current := map[string]string{}
+	if labels != nil && labels.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(labels.Content); i += 2 {
+			current[labels.Content[i].Value] = labels.Content[i+1].Value
 		}
-		prev = l[1]
 	}
-	b.WriteString(regexp.QuoteMeta(tag[prev:]))
-	return "^" + b.String() + "$$"
+	add, notes := f.o.Metadata.Labels(img, current)
+	if len(add) > 0 {
+		if labels == nil {
+			labels = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			set(svc, "labels", labels)
+		}
+		var keys []string
+		for k := range add {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			set(labels, k, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: add[k]})
+		}
+	}
+	for _, note := range notes {
+		f.note("%s: %s", name, note)
+	}
 }
 
 // parsePort reads a short ("8080:80/tcp", "127.0.0.1:8080:80") or long port entry.
@@ -588,15 +585,6 @@ func parsePort(p *yaml.Node) (target, published, proto string) {
 func imageOf(svc *yaml.Node) string {
 	if _, i := get(svc, "image"); i != nil {
 		return i.Value
-	}
-	return ""
-}
-
-func tagOf(img string) string {
-	img, _, _ = strings.Cut(img, "@")
-	slash := strings.LastIndex(img, "/")
-	if i := strings.LastIndex(img, ":"); i > slash {
-		return img[i+1:]
 	}
 	return ""
 }

@@ -13,17 +13,9 @@ var (
 	coreServiceKeys = map[string]bool{"lint": true, "update": true}
 )
 
-// unknownKeys reports x-stacks keys nothing owns: not core, not declared by an
-// active ruleset. A disabled ruleset's keys are unknown too, so a stale setting
-// can't hide. ERROR, and not ignorable: a typo would otherwise switch a check off.
-func unknownKeys(set *Set, m *Model, active func(ruleset string) bool) []Finding {
-	owned := func(k string) (bool, string) {
-		rs, ok := set.XStacks[k]
-		if !ok {
-			return false, ""
-		}
-		return active(rs), rs
-	}
+// unknownKeys reports x-stacks keys no loaded feature owns. Schema ownership stays
+// independent of whether that feature's lint policy is currently active.
+func unknownKeys(set *Set, m *Model) []Finding {
 	var out []Finding
 	check := func(st *workspace.Stack, svc string, raw map[string]any, core map[string]bool, base []string) {
 		keys := make([]string, 0, len(raw))
@@ -35,14 +27,11 @@ func unknownKeys(set *Set, m *Model, active func(ruleset string) bool) []Finding
 			if core[k] {
 				continue
 			}
-			ok, rs := owned(k)
-			if ok {
+			if _, ok := set.XStacks[k]; ok {
 				continue
 			}
 			msg := "unknown key " + k
-			if rs != "" {
-				msg += " (owned by ruleset " + rs + ", which is disabled)"
-			} else if known := knownKeys(set, core, svc != ""); known != "" {
+			if known := knownKeys(set, core, svc != ""); known != "" {
 				msg += " (known: " + known + ")"
 			}
 			out = append(out, Finding{Level: workspace.Error, Rule: "x-stacks/unknown-key", Stack: st.Name, Service: svc,

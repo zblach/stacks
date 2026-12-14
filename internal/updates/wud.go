@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -17,9 +18,71 @@ type WUD struct {
 	URL            string
 	AuthHeaderFile string
 	Client         *http.Client
+	PinMajor       bool // constrain generated tag filters to the current major version
 }
 
 func (WUD) Name() string { return "wud" }
+
+// Labels returns WUD-specific Compose labels for an image. Existing watch labels
+// are left alone so user policy remains authoritative.
+func (w WUD) Labels(image string, current map[string]string) (map[string]string, []string) {
+	if image == "" || has(current, "wud.watch") {
+		return nil, nil
+	}
+	labels := map[string]string{"wud.watch": "true"}
+	_, tag, _ := SplitTag(image)
+	switch {
+	case strings.Contains(image, "${"):
+		return labels, []string{"wud.watch added; the image uses a variable, so add wud.tag.include by hand"}
+	case tag == "" || tag == "latest":
+		return labels, []string{"wud.watch added; pin a version tag (not :latest), then add wud.tag.include"}
+	case len(tagDigits.FindAllString(tag, -1)) < 2:
+		labels["wud.watch.digest"] = "true"
+		labels["wud.tag.include"] = "^" + regexp.QuoteMeta(tag) + "$$"
+		return labels, []string{fmt.Sprintf("floating tag %s: WUD watches its digest", tag)}
+	default:
+		filter := TagFilter(tag, w.PinMajor)
+		labels["wud.tag.include"] = filter
+		return labels, []string{"WUD labels, tag filter " + filter}
+	}
+}
+
+// CopyLabels keeps WUD policy when fix copies an existing socket proxy service.
+func (WUD) CopyLabels(current map[string]string) map[string]string {
+	labels := map[string]string{}
+	for key, value := range current {
+		if strings.HasPrefix(key, "wud.") {
+			labels[key] = value
+		}
+	}
+	return labels
+}
+
+var tagDigits = regexp.MustCompile(`\d+`)
+
+// TagFilter makes a Compose-escaped regexp matching a tag's numeric shape.
+// pinMajor keeps the first number literal, e.g. v3.0.0 -> ^v3\.\d+\.\d+$$.
+func TagFilter(tag string, pinMajor bool) string {
+	locs := tagDigits.FindAllStringIndex(tag, -1)
+	var b strings.Builder
+	prev := 0
+	for i, l := range locs {
+		b.WriteString(regexp.QuoteMeta(tag[prev:l[0]]))
+		if i == 0 && pinMajor {
+			b.WriteString(tag[l[0]:l[1]])
+		} else {
+			b.WriteString(`\d+`)
+		}
+		prev = l[1]
+	}
+	b.WriteString(regexp.QuoteMeta(tag[prev:]))
+	return "^" + b.String() + "$$"
+}
+
+func has(m map[string]string, key string) bool {
+	_, ok := m[key]
+	return ok
+}
 
 type wudContainer struct {
 	Name            string `json:"name"`

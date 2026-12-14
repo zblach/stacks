@@ -16,7 +16,7 @@ type Finding = workspace.Diagnostic
 
 // Options select what runs.
 type Options struct {
-	Only    []string          // ruleset names; empty: every ruleset not disabled
+	Only    []string          // ruleset names; empty: every applicable ruleset not disabled
 	Disable []string          // ruleset names or rule IDs
 	Levels  map[string]string // rule ID -> level override
 	// ComposeVersion is the configured compose's version, for compose/host-version.
@@ -37,18 +37,40 @@ func Run(set *Set, m *Model, opt Options) []Finding {
 		off[d] = true
 	}
 	only := map[string]bool{}
+	integrations := map[string]bool{}
+	for name, active := range m.Integrations {
+		integrations[name] = active
+	}
 	for _, o := range opt.Only {
 		only[o] = true
+		if integration := set.Integrations[o]; integration != "" {
+			integrations[integration] = true // --only explicitly requests it
+		}
 	}
 	active := func(r *Rule) bool {
 		if off[r.ID] || off[r.Ruleset] {
 			return false
 		}
-		if len(only) > 0 && !only[r.Ruleset] {
+		if integration := set.Integrations[r.Ruleset]; integration != "" && !integrations[integration] {
 			return false
+		}
+		if len(only) > 0 && !only[r.Ruleset] {
+			selectedByNeed := false
+			for _, n := range r.Needs {
+				if only[n] {
+					selectedByNeed = true
+					break
+				}
+			}
+			if !selectedByNeed {
+				return false
+			}
 		}
 		for _, n := range r.Needs {
 			if off[n] || (len(only) > 0 && !only[n]) {
+				return false
+			}
+			if integration := set.Integrations[n]; integration != "" && !integrations[integration] {
 				return false
 			}
 		}
@@ -76,7 +98,7 @@ func Run(set *Set, m *Model, opt Options) []Finding {
 			Message: fmt.Sprintf("%s (%s): %v", r.ID, r.File, err)})
 	}
 
-	if u, _ := m.Workspace["require_unmet"].([]any); len(u) > 0 && (len(only) == 0 || only["traefik"]) && !off["traefik"] {
+	if u, _ := m.Workspace["require_unmet"].([]any); len(u) > 0 && integrations["traefik"] && (len(only) == 0 || only["traefik"]) && !off["traefik"] {
 		var names []string
 		for _, x := range u {
 			names = append(names, x.(string))
@@ -123,9 +145,8 @@ func Run(set *Set, m *Model, opt Options) []Finding {
 			}
 		}
 	}
-	// x-stacks keys: --only narrows what runs, not what's valid, so only a ruleset
-	// switched off by config or --disable makes its keys unknown.
-	out = append(out, unknownKeys(set, m, func(rs string) bool { return !off[rs] })...)
+	// x-stacks schema ownership does not depend on policy activation.
+	out = append(out, unknownKeys(set, m)...)
 	if !off["compose/host-version"] {
 		for _, f := range hostVersion(opt.ComposeVersion) {
 			if lv, ok := opt.Levels[f.Rule]; ok {

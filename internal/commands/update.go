@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"sort"
@@ -46,14 +47,9 @@ images are left to 'stacks pull'.`,
 			if source == "" {
 				source = g.cfg.Updates.Source
 			}
-			var src updates.Source
-			switch source {
-			case "registry":
-				src = updates.Registry{}
-			case "wud":
-				src = updates.WUD{URL: g.cfg.Updates.WUD.URL, AuthHeaderFile: g.cfg.Updates.WUD.AuthHeaderFile}
-			default:
-				return fmt.Errorf("updates.source: want registry or wud, got %q", source)
+			src, err := updates.NewSource(source, g.cfg)
+			if err != nil {
+				return err
 			}
 			errw, out := stderr(cmd), cmd.OutOrStdout()
 			f := facts.Derive(w)
@@ -77,7 +73,7 @@ images are left to 'stacks pull'.`,
 			ui.Table(out, []string{"STACK", "SERVICE", "CURRENT", "LATEST"}, rows)
 
 			// Edit in memory and show every diff before anything is written.
-			edits, order, err := applyBumps(w, bumps)
+			edits, originals, order, err := applyBumps(w, bumps)
 			if err != nil {
 				return err
 			}
@@ -99,13 +95,22 @@ images are left to 'stacks pull'.`,
 					return nil
 				}
 			}
-			var rs results
+			// Refuse to apply a preview if any source file changed while the user
+			// reviewed it. This also ensures rollback bytes still match the preview.
 			for _, name := range order {
-				if err := writeKeepMode(w.Get(name).File, edits[name]); err != nil {
-					fmt.Fprintf(errw, "%s: %v\n", name, err)
-					rs.add(name, "failed")
+				current, err := os.ReadFile(w.Get(name).File)
+				if err != nil {
+					return fmt.Errorf("%s: recheck before write: %w", name, err)
+				}
+				if !bytes.Equal(current, originals[name]) {
+					return fmt.Errorf("%s: compose file changed after the update preview; run update again", name)
 				}
 			}
+			written, err := writeUpdateBatch(w, order, edits, originals)
+			if err != nil {
+				return err
+			}
+			var rs results
 			// Gate and pull everything before recreating anything.
 			w, err = g.load(cmd.Context())
 			if err != nil {
@@ -120,6 +125,9 @@ images are left to 'stacks pull'.`,
 			r := g.compose(cmd)
 			ready := map[string]bool{}
 			for _, name := range order {
+				if !written[name] {
+					continue
+				}
 				st := w.Get(name)
 				ui.Heading(errw, "== "+name+" (pull)")
 				if res != nil && !gate(errw, res, st) {
@@ -184,24 +192,29 @@ func updateTargets(ts []target, f *facts.Facts) []updates.Target {
 
 // applyBumps rewrites each stack's file in memory. The image in the file must be
 // the resolved one (no ${VARS}); otherwise the bump is refused, not guessed.
-func applyBumps(w *workspace.Workspace, bumps []updates.Bump) (map[string][]byte, []string, error) {
+func applyBumps(w *workspace.Workspace, bumps []updates.Bump) (map[string][]byte, map[string][]byte, []string, error) {
 	edits := map[string][]byte{}
+	originals := map[string][]byte{}
 	for _, b := range bumps {
 		st := w.Get(b.Stack)
+		if st == nil || st.File == "" {
+			return nil, nil, nil, fmt.Errorf("%s: stack has no compose file", b.Stack)
+		}
 		data, ok := edits[b.Stack]
 		if !ok {
 			var err error
 			if data, err = os.ReadFile(st.File); err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
+			originals[b.Stack] = append([]byte(nil), data...)
 		}
 		written := yamledit.Image(data, b.Service)
 		if written != b.Target.Image {
-			return nil, nil, fmt.Errorf("%s/%s: image is %q in the file but %q resolved; bump it by hand", b.Stack, b.Service, written, b.Target.Image)
+			return nil, nil, nil, fmt.Errorf("%s/%s: image is %q in the file but %q resolved; bump it by hand", b.Stack, b.Service, written, b.Target.Image)
 		}
 		next, err := yamledit.SetImage(data, b.Service, b.Image())
 		if err != nil {
-			return nil, nil, fmt.Errorf("%s/%s: %w", b.Stack, b.Service, err)
+			return nil, nil, nil, fmt.Errorf("%s/%s: %w", b.Stack, b.Service, err)
 		}
 		edits[b.Stack] = next
 	}
@@ -210,5 +223,32 @@ func applyBumps(w *workspace.Workspace, bumps []updates.Bump) (map[string][]byte
 		order = append(order, k)
 	}
 	sort.Strings(order)
-	return edits, order, nil
+	return edits, originals, order, nil
+}
+
+// writeUpdateBatch applies all reviewed edits or restores every file already
+// changed if a later atomic replacement fails.
+func writeUpdateBatch(w *workspace.Workspace, order []string, edits, originals map[string][]byte) (map[string]bool, error) {
+	written := make([]string, 0, len(order))
+	for _, name := range order {
+		if err := writeKeepMode(w.Get(name).File, edits[name]); err != nil {
+			rollbackErr := error(nil)
+			for i := len(written) - 1; i >= 0; i-- {
+				prior := written[i]
+				if err := writeKeepMode(w.Get(prior).File, originals[prior]); err != nil {
+					rollbackErr = fmt.Errorf("rollback %s: %w", prior, err)
+				}
+			}
+			if rollbackErr != nil {
+				return nil, fmt.Errorf("write %s: %v; %v", name, err, rollbackErr)
+			}
+			return nil, fmt.Errorf("write %s: %w; earlier files were restored", name, err)
+		}
+		written = append(written, name)
+	}
+	result := make(map[string]bool, len(written))
+	for _, name := range written {
+		result[name] = true
+	}
+	return result, nil
 }

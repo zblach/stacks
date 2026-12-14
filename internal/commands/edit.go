@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -21,10 +22,10 @@ const editCopy = ".compose.edit.yaml"
 func newEdit(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:   "edit <stack>",
-		Short: "Edit compose.yaml in $VISUAL/$EDITOR, lint before saving, then settle",
-		Long: `edit works on a copy next to the file (so .env and relative paths resolve), lints
-the copy against the whole workspace, and only saves it when it's clean or you say
-so, like visudo. The copy's fixed name is the lock: one edit per stack at a time.
+		Short: "Edit Compose files in $VISUAL/$EDITOR, lint before saving, then settle",
+		Long: `edit works on copies next to the files (so .env and relative paths resolve), lints
+the merged copies against the whole workspace, and only saves them when they're clean or you say
+so, like visudo. The first copy's fixed name is the lock: one edit per stack at a time.
 After saving it settles the stack: fmt, then offers to bring what runs in line with
 x-stacks.disabled.`,
 		Args:              cobra.ExactArgs(1),
@@ -50,58 +51,96 @@ x-stacks.disabled.`,
 	}
 }
 
-// editLoop runs the editor until the copy lints clean, or the user saves anyway or
-// discards. It reports whether the file was replaced.
+// editLoop runs the editor until the merged copies lint clean, or the user saves
+// anyway or discards. It reports whether the source files were replaced.
 func (g *globals) editLoop(cmd *cobra.Command, w *workspace.Workspace, st *workspace.Stack) (bool, error) {
 	errw := stderr(cmd)
-	tmp := filepath.Join(st.Dir, editCopy)
-	orig, err := os.ReadFile(st.File)
-	if err != nil {
-		return false, err
+	type stagedFile struct {
+		originalPath string
+		tempPath     string
+		original     []byte
 	}
-	fi, err := os.Stat(st.File)
-	if err != nil {
-		return false, err
+	files := st.Files
+	if len(files) == 0 {
+		files = []string{st.File}
 	}
-	lock, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fi.Mode().Perm())
-	if errors.Is(err, os.ErrExist) {
-		return false, fmt.Errorf("%s exists: another edit is running, or remove it if one died", tmp)
-	}
-	if err != nil {
-		return false, err
-	}
-	defer os.Remove(tmp)
-	if _, err := lock.Write(orig); err != nil {
-		lock.Close()
-		return false, err
-	}
-	lock.Close()
-
-	for {
-		if err := runEditor(cmd.Context(), tmp); err != nil {
-			return false, fmt.Errorf("editor failed; %s unchanged", st.File)
+	staged := make([]stagedFile, 0, len(files))
+	cleanup := func() {
+		for _, file := range staged {
+			_ = os.Remove(file.tempPath)
 		}
-		edited, err := os.ReadFile(tmp)
+	}
+	defer cleanup()
+	for i, path := range files {
+		original, err := os.ReadFile(path)
 		if err != nil {
 			return false, err
 		}
-		if bytes.Equal(edited, orig) {
+		fi, err := os.Stat(path)
+		if err != nil {
+			return false, err
+		}
+		tempName := editCopy
+		if i > 0 {
+			tempName = ".compose.edit." + strconv.Itoa(i+1) + ".yaml"
+		}
+		tempPath := filepath.Join(st.Dir, tempName)
+		lock, err := os.OpenFile(tempPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fi.Mode().Perm())
+		if errors.Is(err, os.ErrExist) {
+			return false, fmt.Errorf("%s exists: another edit is running, or remove it if one died", tempPath)
+		}
+		if err != nil {
+			return false, err
+		}
+		staged = append(staged, stagedFile{originalPath: path, tempPath: tempPath, original: original})
+		if _, err := lock.Write(original); err != nil {
+			lock.Close()
+			return false, err
+		}
+		if err := lock.Close(); err != nil {
+			return false, err
+		}
+	}
+	tempFiles := make([]string, len(staged))
+	for i, file := range staged {
+		tempFiles[i] = file.tempPath
+	}
+
+	for {
+		if err := runEditor(cmd.Context(), tempFiles...); err != nil {
+			return false, fmt.Errorf("editor failed; Compose files unchanged")
+		}
+		changed := false
+		for i := range staged {
+			edited, err := os.ReadFile(staged[i].tempPath)
+			if err != nil {
+				return false, err
+			}
+			if !bytes.Equal(edited, staged[i].original) {
+				changed = true
+			}
+		}
+		if !changed {
 			fmt.Fprintf(cmd.OutOrStdout(), "%s: no changes\n", st.Name)
 			return false, nil
 		}
 		// Lint the copy in place of the file, against the rest of the workspace.
+		var editedFiles []string
+		for _, file := range staged {
+			editedFiles = append(editedFiles, file.tempPath)
+		}
 		trial := *w
 		trial.Stacks = append([]*workspace.Stack{}, w.Stacks...)
 		for i, s := range trial.Stacks {
 			if s.Name == st.Name {
-				trial.Stacks[i] = workspace.LoadStack(cmd.Context(), st.Name, st.Dir, tmp, workspace.Options{Env: g.env})
+				trial.Stacks[i] = workspace.LoadStackFiles(cmd.Context(), st.Name, st.Dir, editedFiles, workspace.Options{Env: g.env})
 			}
 		}
 		res, err := lint.Check(&trial, g.cfg, g.lintOptions(cmd))
 		if err != nil {
 			return false, err
 		}
-		if printReport(cmd.OutOrStdout(), st.Name, lint.For(res.Findings, st.Name, ""), false) == 0 {
+		if printReport(cmd.OutOrStdout(), st.Name, forStackAndWorkspace(res.Findings, st.Name), false) == 0 {
 			break
 		}
 		choice, err := ui.Choose(st.Name+": lint errors", "edit again", "save anyway", "discard")
@@ -112,33 +151,51 @@ func (g *globals) editLoop(cmd *cobra.Command, w *workspace.Workspace, st *works
 			break
 		}
 		if choice == "discard" {
-			fmt.Fprintf(errw, "discarded; %s unchanged\n", st.File)
+			fmt.Fprintln(errw, "discarded; Compose files unchanged")
 			return false, exitError{1}
 		}
 	}
-	now, err := os.ReadFile(st.File)
-	if err != nil {
-		return false, err
-	}
-	if !bytes.Equal(now, orig) {
-		kept := st.File + ".edited"
-		if err := os.Rename(tmp, kept); err != nil {
+	for i := range staged {
+		now, err := os.ReadFile(staged[i].originalPath)
+		if err != nil {
 			return false, err
 		}
-		return false, fmt.Errorf("%s changed while you were editing; your version is in %s", st.File, kept)
+		if !bytes.Equal(now, staged[i].original) {
+			for _, file := range staged {
+				kept := file.originalPath + ".edited"
+				if err := os.Rename(file.tempPath, kept); err != nil {
+					return false, err
+				}
+			}
+			return false, fmt.Errorf("Compose files changed while you were editing; your versions are kept beside them as .edited files")
+		}
 	}
-	if err := os.Rename(tmp, st.File); err != nil {
-		return false, err
+	var saved []int
+	for i, file := range staged {
+		edited, err := os.ReadFile(file.tempPath)
+		if err == nil {
+			err = writeKeepMode(file.originalPath, edited)
+		}
+		if err != nil {
+			for j := len(saved) - 1; j >= 0; j-- {
+				prior := staged[saved[j]]
+				if rollbackErr := writeKeepMode(prior.originalPath, prior.original); rollbackErr != nil {
+					return false, fmt.Errorf("save %s: %v; rollback %s: %w", file.originalPath, err, prior.originalPath, rollbackErr)
+				}
+			}
+			return false, fmt.Errorf("save %s: %w; earlier files were restored", file.originalPath, err)
+		}
+		saved = append(saved, i)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "saved %s\n", st.File)
+	fmt.Fprintf(cmd.OutOrStdout(), "saved %d Compose file(s) for %s\n", len(staged), st.Name)
 	return true, nil
 }
 
-// runEditor opens path in $VISUAL, else $EDITOR, else vi (arguments in the
+// runEditor opens paths in $VISUAL, else $EDITOR, else vi (arguments in the
 // variable are fine, such as "code -w").
-func runEditor(ctx context.Context, path string) error {
+func runEditor(ctx context.Context, paths ...string) error {
 	editor := strings.Fields(firstNonEmpty(os.Getenv("VISUAL"), os.Getenv("EDITOR"), "vi"))
-	c := exec.CommandContext(ctx, editor[0], append(editor[1:], path)...)
+	c := exec.CommandContext(ctx, editor[0], append(editor[1:], paths...)...)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return c.Run()
 }

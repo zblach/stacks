@@ -29,7 +29,7 @@ func RunExamples(ctx context.Context, set *Set, cfg *config.Config) ([]ExampleRe
 			if strings.TrimSpace(ex.body) == "" {
 				continue
 			}
-			got, err := runExample(ctx, cfg, ex.body)
+			got, err := runExample(ctx, cfg, r.Ruleset, ex.body)
 			if err != nil {
 				out = append(out, ExampleResult{r.ID, ex.kind, false, err.Error()})
 				continue
@@ -55,7 +55,7 @@ func RunExamples(ctx context.Context, set *Set, cfg *config.Config) ([]ExampleRe
 	return out, nil
 }
 
-func runExample(ctx context.Context, cfg *config.Config, body string) ([]Finding, error) {
+func runExample(ctx context.Context, cfg *config.Config, ruleset, body string) ([]Finding, error) {
 	root, err := os.MkdirTemp("", "stacks-example-")
 	if err != nil {
 		return nil, err
@@ -87,7 +87,8 @@ func runExample(ctx context.Context, cfg *config.Config, body string) ([]Finding
 	c.Root = root
 	c.Homepage.Config = filepath.Join(root, "no-homepage")
 	f := FromConfig(&c)
-	f.Disable = nil // the example runs every rule, including ones the config disables
+	f.Disable = nil            // examples test rules even when the config disables their rulesets
+	f.Only = []string{ruleset} // example snippets often omit integration markers
 	res, err := Check(w, &c, f)
 	if err != nil {
 		return nil, err

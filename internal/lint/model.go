@@ -31,9 +31,10 @@ import (
 
 // Model is the evaluated input for one workspace.
 type Model struct {
-	Workspace map[string]any
-	Config    map[string]any
-	Stacks    []*StackModel
+	Workspace    map[string]any
+	Config       map[string]any
+	Stacks       []*StackModel
+	Integrations map[string]bool
 }
 
 // StackModel is one stack's input.
@@ -55,7 +56,10 @@ var tagRe = regexp.MustCompile(`:([^:/]+)$`)
 // BuildModel turns a workspace and its facts into rule input.
 func BuildModel(w *workspace.Workspace, f *facts.Facts, cfg *config.Config, hp *facts.HomepageConfig) *Model {
 	req := cfg.Requirements()
-	m := &Model{Config: map[string]any{"require": reqList(req)}}
+	m := &Model{
+		Config:       map[string]any{"require": reqList(req)},
+		Integrations: detectedIntegrations(w, f, cfg, hp),
+	}
 
 	kinds := map[string]int{}
 	mws := map[string]any{}

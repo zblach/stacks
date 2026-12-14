@@ -40,6 +40,9 @@ every enabled stack; other commands ask, or take 'all'.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Annotations["stacks.config-free"] == "true" {
+				return nil
+			}
 			return g.init(cmd)
 		},
 	}
@@ -64,6 +67,7 @@ every enabled stack; other commands ask, or take 'all'.`,
 	add("run", newCompose(g, "up"), newCompose(g, "down"), newCompose(g, "pull"), newUpdate(g), newPrune(g))
 	add("edit", newStyle(g), newFmt(g), newToggle(g, true), newToggle(g, false), newNew(g), newEdit(g), newSettle(g), newMigrateConfig(g))
 	root.AddCommand(newDebug(g))
+	root.AddCommand(newConfig())
 	return root
 }
 

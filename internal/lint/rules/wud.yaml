@@ -1,6 +1,7 @@
 # What's Up Docker: every service with an image is watched, and its tag filter fits
 # its own tag, so WUD reports updates you can take and not majors you can't.
 ruleset: wud
+integration: wud
 rules:
   - id: wud/watch
     level: error

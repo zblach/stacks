@@ -1,6 +1,7 @@
 # Homepage tiles from labels. Server and group checks read Homepage's own
 # docker.yaml and settings.yaml (config homepage.config).
 ruleset: homepage
+integration: homepage
 rules:
   - id: homepage/required
     level: error

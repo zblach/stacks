@@ -1,4 +1,4 @@
-package fix
+package fix_test
 
 import (
 	"context"
@@ -9,6 +9,9 @@ import (
 
 	"github.com/zblach/stacks/internal/config"
 	"github.com/zblach/stacks/internal/facts"
+	"github.com/zblach/stacks/internal/fix"
+	"github.com/zblach/stacks/internal/fixstyle"
+	"github.com/zblach/stacks/internal/updates"
 	"github.com/zblach/stacks/internal/workspace"
 	"go.yaml.in/yaml/v3"
 )
@@ -56,7 +59,7 @@ networks:
     internal: true
 `
 
-func learn(t *testing.T) Style {
+func learn(t *testing.T) fix.Style {
 	t.Helper()
 	root := t.TempDir()
 	for name, body := range map[string]string{"swingmx": house, "homepage": proxyStack} {
@@ -67,14 +70,14 @@ func learn(t *testing.T) Style {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Learn(w, facts.Derive(w), &config.Config{})
+	return fixstyle.Learn(w, facts.Derive(w), &config.Config{})
 }
 
 func TestLearn(t *testing.T) {
 	st := learn(t)
 	if st.Network != "traefik_bwalrus" || st.Entrypoint != "web" || st.Host != "{name}.bwalrus.enyo.bysh.me" ||
 		st.RouterName != "{name}-bwalrus" || strings.Join(st.Middlewares, ",") != "tinyauth-bwalrus@docker" ||
-		!st.WUD || !st.PinMajor || st.SocketProxy == nil {
+		st.SocketProxy == nil {
 		t.Errorf("%+v", st)
 	}
 }
@@ -104,7 +107,8 @@ services:
 
 func TestApply(t *testing.T) {
 	st := learn(t)
-	r, err := Apply([]byte(upstream), Options{Stack: "dash", Style: st, Env: map[string]string{}})
+	tracker := updates.WUD{PinMajor: true}
+	r, err := fix.Apply([]byte(upstream), fix.Options{Stack: "dash", Style: st, Metadata: tracker, Env: map[string]string{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +161,7 @@ func TestApply(t *testing.T) {
 	}
 
 	// A second pass changes nothing: the fixes are idempotent.
-	again, err := Apply(r.Data, Options{Stack: "dash", Style: st, Env: r.Env})
+	again, err := fix.Apply(r.Data, fix.Options{Stack: "dash", Style: st, Metadata: tracker, Env: r.Env})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,8 +171,8 @@ func TestApply(t *testing.T) {
 }
 
 func TestEnvKeyCollision(t *testing.T) {
-	r, err := Apply([]byte("services:\n  a:\n    image: x:1.0.0\n    environment: {API_TOKEN: one}\n  b:\n    image: y:1.0.0\n    environment: {API_TOKEN: two}\n"),
-		Options{Stack: "s", Env: map[string]string{}})
+	r, err := fix.Apply([]byte("services:\n  a:\n    image: x:1.0.0\n    environment: {API_TOKEN: one}\n  b:\n    image: y:1.0.0\n    environment: {API_TOKEN: two}\n"),
+		fix.Options{Stack: "s", Env: map[string]string{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,8 +182,8 @@ func TestEnvKeyCollision(t *testing.T) {
 }
 
 func TestKnobs(t *testing.T) {
-	r, err := Apply([]byte("services:\n  ld:\n    container_name: \"${LD_NAME:-linkding}\"\n    image: x/ld:1.0.0\n    volumes: [\"${LD_DIR:-./data}:/data\"]\n    environment: {A: \"${A:-1}\"}\n"),
-		Options{Stack: "ld", Env: map[string]string{}})
+	r, err := fix.Apply([]byte("services:\n  ld:\n    container_name: \"${LD_NAME:-linkding}\"\n    image: x/ld:1.0.0\n    volumes: [\"${LD_DIR:-./data}:/data\"]\n    environment: {A: \"${A:-1}\"}\n"),
+		fix.Options{Stack: "ld", Env: map[string]string{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,11 +195,11 @@ func TestKnobs(t *testing.T) {
 
 func TestTagFilter(t *testing.T) {
 	for tag, want := range map[string]string{"v3.0.0": `^v3\.\d+\.\d+$$`, "1.27.0-alpine": `^1\.\d+\.\d+-alpine$$`} {
-		if got := tagFilter(tag, true); got != want {
+		if got := updates.TagFilter(tag, true); got != want {
 			t.Errorf("%s: %s", tag, got)
 		}
 	}
-	if got := tagFilter("1.2.3", false); got != `^\d+\.\d+\.\d+$$` {
+	if got := updates.TagFilter("1.2.3", false); got != `^\d+\.\d+\.\d+$$` {
 		t.Error(got)
 	}
 }

@@ -21,6 +21,21 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func TestConfigPromptDoesNotNeedAnExistingConfig(t *testing.T) {
+	root := NewRoot("test")
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"--config", filepath.Join(t.TempDir(), "missing.yaml"), "config", "prompt"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Integration choices:", "wud", "traefik", "security", "updates.source", "additionalProperties"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("prompt missing %q", want)
+		}
+	}
+}
+
 // fakeCompose writes a compose stand-in that logs each call (dir and args) to log
 // and answers ps with psJSON. It returns the config file that points at it.
 func fakeCompose(t *testing.T, root, psJSON string) (cfgFile, log string) {
@@ -261,6 +276,13 @@ networks:
   proxy_net: {external: true}
 `)
 	cfg, _ := fakeCompose(t, root, "")
+	configData, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, append(configData, []byte("\nupdates:\n  source: wud\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if r := stacks(t, cfg, "new", "demo"); r.code == 0 || !strings.Contains(r.err, "--no-edit") {
 		t.Errorf("no terminal for the editor should say so: %d %s", r.code, r.err)
 	}

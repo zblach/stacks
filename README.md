@@ -21,6 +21,11 @@ You also need Docker with Compose. stacks validates files with the loader from C
 
 Shell completion: `source <(stacks completion bash)` (also zsh, fish, powershell).
 
+For an agent-assisted config draft, run `stacks config prompt` and give the output to
+an agent with access to the Compose workspace. It includes the config schema and
+supported integration choices. Validate the result with `stacks config validate FILE`.
+`stacks config schema` prints the JSON Schema on its own.
+
 Coming from 0.1: `stacks migrate-config` prints a `config.yaml` built from your old environment variables and `~/.config/stacks/` files. `--write` saves it.
 
 ## Configure
@@ -32,6 +37,7 @@ root: ~/custom_apps                 # STACKS_ROOT, --root
 compose:
   command: [docker-compose]         # default [docker, compose]; STACKS_COMPOSE
 traefik:
+  enabled: true                     # omit to detect Traefik from labels/settings; false disables its rules
   require:                          # every public router carries each of these
     - kind: forwardAuth             # the default: any forwardAuth middleware (chains are expanded)
     # - name: tinyauth@docker       # or a specific one; an empty list turns auth checks off
@@ -51,6 +57,12 @@ lint:
   levels: {wud/tag-latest: error}                 # per-rule level overrides
 ```
 
+Traefik rules run when enabled in config or detected from Traefik labels/settings.
+WUD rules run when `updates.source: wud` is selected or any `wud.*` labels are
+present. Homepage rules run when Homepage config or labels are found. Core Compose,
+security, socket-access and published-port rules always run. `lint.disable` can still
+disable any ruleset or rule explicitly.
+
 Credentials never go in this file. The WUD header sits in its own 0600 file, and stacks refuses to read it if anyone else can.
 
 ## Use
@@ -68,6 +80,7 @@ stacks settle [--fix] [stack...]     after a hand edit: (fix,) fmt, lint, bring 
 stacks style [--write]               show the house style (pinned vs inferred); --write pins it
 stacks refs [name] [--dangling]      cross-stack references, for renames
 stacks rules list | show <id> | test
+stacks config prompt | schema | validate <file>
 stacks list [-l] | prune | migrate-config
 ```
 
@@ -78,7 +91,7 @@ Targets are stack names, or `all`. `lint` also takes `stack/service`. `lint`, `s
 - **update** reads tags from each image's registry (anonymously; Docker Hub, ghcr.io, lscr.io, quay.io), or from WUD with `updates.source: wud`. A candidate must match `wud.tag.include` (or `x-stacks.update.tag`), else the current tag's own shape: `1.27.0` only moves to `d.d.d` tags, `v2.5.0-alpine` only to `vd.d.d-alpine`. Tags compare number by number. Every diff is shown before anything is written. After one confirm, every stack is gated and pulled before any is recreated. A stack that fails stays running as it was, but its file stays bumped. `--dry-run` writes nothing.
 - **disable / enable** edit only `x-stacks.disabled`, keeping the rest of the file byte for byte. Neither stops or starts anything on its own: they offer the down or up, `--down`/`--up` skips the question, and `--no-down`/`--no-up` never does it. A disabled stack is left out of `all`, the defaults and the picker. Naming it still works, with a warning.
 - **new** opens your editor on a scratch file. Paste an upstream compose sample (a ```` ```yaml ```` fence is fine), save, and it's fixed up to house style (below). You see one diff with notes, then write it, edit the paste again, or discard. Literal secrets go to the new `.env` (0600) and never reach the terminal. The stack is moved into place, with `data/`, only once written. `--from FILE` seeds the editor; `--from FILE --no-edit` does it all without asking, for scripts.
-- **edit** works on `.compose.edit.yaml` next to the file, so `.env` and relative paths resolve, and lints it against the whole workspace. The copy's name doubles as the lock. If the original changed while you were editing, your version is kept as `compose.yaml.edited`.
+- **edit** opens copies of every Compose file next to the originals, so `.env` and relative paths resolve, and lints the merged copies against the whole workspace. The first copy's name doubles as the lock. If an original changed while you were editing, your versions are kept beside the originals with an `.edited` suffix.
 - **settle** is what `edit` and `new` run afterwards, and what you run after vim, `git pull` or a patch: fmt, lint, then the enable/disable transition. With no stacks it settles the ones that differ from git HEAD. `--fix` first brings the file up to house style, with a diff and a question.
 - **refs** lists router middlewares, traefik networks, `homepage.container`, and URLs whose host is a bare container name, in labels and env (it never prints values). Run `refs <name>` before a rename and `refs --dangling` after it.
 
@@ -124,7 +137,7 @@ services:
         ignore: [wud/tag-latest]
 ```
 
-`8080` above is undeclared, so it's an ERROR (`ports/undeclared`): HTTP belongs behind the proxy. An `x-stacks` key that nothing owns is an ERROR (`x-stacks/unknown-key`) and can't be ignored. Rulesets declare the keys they own, and a disabled ruleset's keys count as unknown.
+`8080` above is undeclared, so it's an ERROR (`ports/undeclared`): published ports need a reason, and HTTP should use the configured proxy where available. An `x-stacks` key that no loaded schema owns is an ERROR (`x-stacks/unknown-key`) and can't be ignored. Disabling a ruleset disables its checks, while its declared `x-stacks` keys remain valid.
 
 ## Rules
 
@@ -132,10 +145,10 @@ services:
 
 | Ruleset | Checks |
 | --- | --- |
-| `wud` | `wud.watch`, pinned tags, `wud.tag.include` matching the image's own tag and anchored, digest watching for floating tags |
-| `traefik` | routers, entrypoints, ports, networks, `traefik.require` per router (chains expanded), forward-proxy header trust, forwardAuth response headers |
+| `wud` | `wud.watch`, pinned tags, `wud.tag.include` matching the image's own tag and anchored, digest watching for floating tags; active when WUD is selected or WUD labels are present |
+| `traefik` | routers, entrypoints, ports, networks, `traefik.require` per router (chains expanded), forward-proxy header trust, forwardAuth response headers; active when enabled or Traefik settings are detected |
 | `ports` | every published host port declared in `x-stacks.ports` |
-| `homepage` | required labels, `homepage.container` = `container_name`, servers and groups known to Homepage, href and siteMonitor hosts |
+| `homepage` | required labels, `homepage.container` = `container_name`, servers and groups known to Homepage, href and siteMonitor hosts; active when Homepage config or labels are found |
 | `security` | privileged, host namespaces, literal secrets on `*PASSWORD`/`*SECRET`/`*TOKEN`/`*KEY` (names only, never values), cap_drop, no-new-privileges, unguarded `${VAR}`, broad mounts |
 | `socket-proxy` | `docker.sock` only through docker-socket-proxy, read-only flags, internal networks |
 | `workspace` | undefined middlewares, Host() and router-name collisions across stacks, `container_name` collisions, siteMonitor behind auth, URL hosts that match no service |
@@ -172,6 +185,7 @@ rules:
 ```
 mise install            # go, pinned in mise.toml (or the devcontainer)
 go test ./...
+go tool govulncheck ./...
 go run ./cmd/stacks --root tests/fixtures/root lint
 ```
 

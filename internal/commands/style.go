@@ -11,7 +11,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zblach/stacks/internal/config"
 	"github.com/zblach/stacks/internal/facts"
-	"github.com/zblach/stacks/internal/fix"
+	"github.com/zblach/stacks/internal/fixstyle"
 	"github.com/zblach/stacks/internal/ui"
 	"go.yaml.in/yaml/v3"
 )
@@ -37,8 +37,8 @@ the config are kept.`,
 			}
 			bare := *g.cfg
 			bare.Style = config.Config{}.Style
-			learned := fix.Learn(w, facts.Derive(w), &bare)
-			eff := fix.Learn(w, facts.Derive(w), g.cfg)
+			learned := fixstyle.Learn(w, facts.Derive(w), &bare)
+			eff := fixstyle.Learn(w, facts.Derive(w), g.cfg)
 			pinned := g.cfg.Style
 			src := func(set bool, val string) string {
 				switch {
@@ -58,8 +58,7 @@ the config are kept.`,
 				{"middlewares", dash(mws), src(pinned.Middlewares != nil, mws)},
 			}
 			ui.Table(cmd.OutOrStdout(), []string{"STYLE", "VALUE", "FROM"}, rows)
-			fmt.Fprintf(cmd.OutOrStdout(), "wud labels: %v (pin major: %v); socket proxy to copy: %v\n",
-				eff.WUD, eff.PinMajor, eff.SocketProxy != nil)
+			fmt.Fprintf(cmd.OutOrStdout(), "socket proxy to copy: %v\n", eff.SocketProxy != nil)
 			if eff.Host == "" {
 				fmt.Fprintln(stderr(cmd), "no host pattern: new services won't get a usable router until style.host is set")
 			}

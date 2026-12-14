@@ -3,6 +3,7 @@
 # with chain middlewares expanded. x-stacks.auth.exempt opts a whole service out;
 # x-stacks.routers.<name>.auth opts out one bypass router.
 ruleset: traefik
+integration: traefik
 x-stacks: [auth, routers]
 rules:
   - id: traefik/router-missing

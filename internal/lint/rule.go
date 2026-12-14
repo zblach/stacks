@@ -58,8 +58,11 @@ func (r *Rule) CanIgnore() bool { return r.Ignorable == nil || *r.Ignorable }
 
 // File is one rules file.
 type File struct {
-	Ruleset string  `yaml:"ruleset"`
-	Rules   []*Rule `yaml:"rules"`
+	Ruleset string `yaml:"ruleset"`
+	// Integration makes this ruleset conditional on the named integration being
+	// selected or detected in the workspace. Empty means always active.
+	Integration string  `yaml:"integration"`
+	Rules       []*Rule `yaml:"rules"`
 	// XStacks lists the x-stacks keys this ruleset owns, as dotted paths
 	// ("auth", "routers"), for x-stacks/unknown-key.
 	XStacks []string `yaml:"x-stacks"`
@@ -67,9 +70,10 @@ type File struct {
 
 // Set is every loaded rule, in load order.
 type Set struct {
-	Rules   []*Rule
-	XStacks map[string]string // owned x-stacks key -> ruleset
-	order   []string          // ruleset names in load order
+	Rules        []*Rule
+	XStacks      map[string]string // owned x-stacks key -> ruleset
+	Integrations map[string]string // ruleset -> optional integration
+	order        []string          // ruleset names in load order
 }
 
 // Rulesets lists ruleset names in load order.
@@ -92,7 +96,7 @@ func (s *Set) IDs() []string {
 // LoadSet loads the embedded rulesets, then every *.yaml in dirs. A later file's rule
 // ID replaces every earlier rule with that ID.
 func LoadSet(dirs []string) (*Set, error) {
-	s := &Set{XStacks: map[string]string{}}
+	s := &Set{XStacks: map[string]string{}, Integrations: map[string]string{}}
 	var files []struct {
 		name string
 		data []byte
@@ -135,6 +139,9 @@ func LoadSet(dirs []string) (*Set, error) {
 		}
 		if !contains(s.order, rf.Ruleset) {
 			s.order = append(s.order, rf.Ruleset)
+		}
+		if rf.Integration != "" {
+			s.Integrations[rf.Ruleset] = rf.Integration
 		}
 		for _, k := range rf.XStacks {
 			s.XStacks[k] = rf.Ruleset

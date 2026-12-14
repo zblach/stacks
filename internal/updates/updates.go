@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/zblach/stacks/internal/config"
 )
 
 // Target is one service whose image may be bumped.
@@ -43,6 +45,50 @@ type Note struct {
 type Source interface {
 	Name() string
 	Check(ctx context.Context, ts []Target) ([]Bump, []Note, error)
+}
+
+// MetadataProvider adds integration-specific labels when normalizing a service.
+type MetadataProvider interface {
+	Labels(image string, current map[string]string) (map[string]string, []string)
+	CopyLabels(current map[string]string) map[string]string
+}
+
+// NewSource constructs a configured update-checking source.
+func NewSource(name string, cfg *config.Config) (Source, error) {
+	switch name {
+	case "registry":
+		return Registry{}, nil
+	case "wud":
+		if cfg == nil {
+			return WUD{}, nil
+		}
+		return WUD{URL: cfg.Updates.WUD.URL, AuthHeaderFile: cfg.Updates.WUD.AuthHeaderFile}, nil
+	default:
+		return nil, fmt.Errorf("updates.source: want registry or wud, got %q", name)
+	}
+}
+
+// NewTrackingProvider constructs optional Compose metadata for the selected
+// update-tracking integration. It is separate from Source because some ways of
+// checking for updates (such as registry queries) need no Compose metadata.
+func NewTrackingProvider(name string, cfg *config.Config) (MetadataProvider, error) {
+	switch name {
+	case "registry":
+		return nil, nil
+	case "wud":
+		pinMajor := true
+		if cfg != nil && cfg.Updates.WUD.PinMajor != nil {
+			pinMajor = *cfg.Updates.WUD.PinMajor
+		}
+		w := WUD{PinMajor: pinMajor}
+		if cfg != nil {
+			w.URL = cfg.Updates.WUD.URL
+			w.AuthHeaderFile = cfg.Updates.WUD.AuthHeaderFile
+		}
+		return w, nil
+	default:
+		return nil, fmt.Errorf("updates.source: want registry or wud, got %q", name)
+	}
 }
 
 // SplitTag splits repo[:tag][@digest]. The tag is empty when there is none.

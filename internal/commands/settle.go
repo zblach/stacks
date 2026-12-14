@@ -27,8 +27,8 @@ without a yes.
 
 --fix first brings the file up to the house style learned from your other stacks
 (what 'stacks new' does to a pasted sample): the HTTP port routed through Traefik
-behind your middlewares instead of published, wud labels, docker.sock swapped for a
-read-only socket proxy, cap_drop/no-new-privileges, literal secrets moved to .env,
+behind your middlewares instead of published, configured tracker metadata where applicable,
+docker.sock swapped for a read-only socket proxy, cap_drop/no-new-privileges, literal secrets moved to .env,
 bare ${VARS} guarded. Learned values can be pinned in the config's style section.
 It never touches a service that's already routed, and running it twice changes
 nothing.
@@ -116,7 +116,7 @@ func (g *globals) settle(cmd *cobra.Command, name string, heading, fixIt bool) e
 	if err != nil {
 		return err
 	}
-	if printReport(cmd.OutOrStdout(), name, lint.For(res.Findings, name, ""), false) > 0 {
+	if printReport(cmd.OutOrStdout(), name, forStackAndWorkspace(res.Findings, name), false) > 0 {
 		return exitError{1}
 	}
 	if was, ok := disabledAtHead(cmd.Context(), st); ok && was != st.Settings.Disabled {

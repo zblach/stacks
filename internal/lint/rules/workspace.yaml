@@ -4,6 +4,7 @@ ruleset: workspace
 rules:
   - id: traefik/middleware-undefined
     level: error
+    needs: [traefik]
     doc: A router names a docker-provider middleware that no stack defines (a typo, or a rename that missed a stack).
     check: >-
       service.traefik.enabled
@@ -14,6 +15,7 @@ rules:
 
   - id: traefik/host-collision
     level: error
+    needs: [traefik]
     doc: Two routers with the same rule and no priority; Traefik picks one silently.
     check: >-
       service.traefik.enabled
@@ -29,6 +31,7 @@ rules:
 
   - id: traefik/router-name-collision
     level: error
+    needs: [traefik]
     doc: Router names share one namespace across every stack on the docker provider; the later one wins.
     check: >-
       service.traefik.enabled

@@ -32,6 +32,9 @@ type Config struct {
 		Command []string `yaml:"command"`
 	} `yaml:"compose"`
 	Traefik struct {
+		// Enabled overrides automatic detection. Nil detects Traefik from stack labels
+		// or explicit Traefik settings; false disables its lint rules.
+		Enabled *bool `yaml:"enabled"`
 		// Require: every public router satisfies each entry. Nil (unset) means the
 		// default, [{kind: forwardAuth}]; an explicit empty list turns auth checks off.
 		Require *[]Requirement `yaml:"require"`
@@ -45,6 +48,7 @@ type Config struct {
 		WUD    struct {
 			URL            string `yaml:"url"`
 			AuthHeaderFile string `yaml:"auth_header_file"`
+			PinMajor       *bool  `yaml:"pin_major"`
 		} `yaml:"wud"`
 	} `yaml:"updates"`
 	// Style overrides what stacks learns from the existing stacks when it fixes a
@@ -99,6 +103,9 @@ func Load(file string) (*Config, error) {
 	case err != nil:
 		return nil, err
 	default:
+		if err := Validate(data); err != nil {
+			return nil, fmt.Errorf("%s: %w", file, err)
+		}
 		dec := yaml.NewDecoder(strings.NewReader(string(data)))
 		dec.KnownFields(true) // a typo must not silently switch a setting off
 		if err := dec.Decode(c); err != nil && err.Error() != "EOF" {
@@ -108,6 +115,9 @@ func Load(file string) (*Config, error) {
 	}
 	c.applyEnv()
 	c.applyDefaults()
+	if c.Updates.Source != "registry" && c.Updates.Source != "wud" {
+		return nil, fmt.Errorf("%s: updates.source: want registry or wud, got %q", file, c.Updates.Source)
+	}
 	for _, r := range c.Requirements() {
 		if (r.Name == "") == (r.Kind == "") {
 			return nil, fmt.Errorf("%s: traefik.require entries need exactly one of name or kind", file)

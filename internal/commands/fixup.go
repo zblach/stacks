@@ -12,7 +12,9 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zblach/stacks/internal/facts"
 	"github.com/zblach/stacks/internal/fix"
+	"github.com/zblach/stacks/internal/fixstyle"
 	"github.com/zblach/stacks/internal/ui"
+	"github.com/zblach/stacks/internal/updates"
 	"github.com/zblach/stacks/internal/workspace"
 )
 
@@ -40,8 +42,12 @@ func (g *globals) fixUp(cmd *cobra.Command, stack string, data []byte, env map[s
 			others.Stacks = append(others.Stacks, s)
 		}
 	}
-	style := fix.Learn(&others, facts.Derive(&others), g.cfg)
-	o := fix.Options{Stack: stack, Style: style, Env: env}
+	style := fixstyle.Learn(&others, facts.Derive(&others), g.cfg)
+	metadata, err := updates.NewTrackingProvider(g.cfg.Updates.Source, g.cfg)
+	if err != nil {
+		return nil, err
+	}
+	o := fix.Options{Stack: stack, Style: style, Metadata: metadata, Env: env}
 	if ask && ui.Interactive() {
 		o.AskPort = func(service string, options []string) (string, error) {
 			c, err := ui.Choose(service+": which container port serves the web UI?", append(options, "none")...)

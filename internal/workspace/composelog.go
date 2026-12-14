@@ -2,47 +2,9 @@ package workspace
 
 import (
 	"fmt"
-	"io"
 	"regexp"
 	"strings"
-	"sync"
-
-	"github.com/sirupsen/logrus"
 )
-
-// compose-go reports soft problems (an unset variable defaulting to blank) through
-// logrus. Those go to stderr unless captured; stacks turns them into diagnostics.
-
-var logMu sync.Mutex
-
-type captureHook struct{ msgs []string }
-
-func (h *captureHook) Levels() []logrus.Level {
-	return []logrus.Level{logrus.WarnLevel, logrus.ErrorLevel}
-}
-
-func (h *captureHook) Fire(e *logrus.Entry) error {
-	h.msgs = append(h.msgs, e.Message)
-	return nil
-}
-
-// captureWarnings runs fn with compose-go's log output captured and returns the
-// warnings it logged. Loads are serialized: logrus is global.
-func captureWarnings(fn func()) []string {
-	logMu.Lock()
-	defer logMu.Unlock()
-	std := logrus.StandardLogger()
-	out, hooks := std.Out, std.ReplaceHooks(logrus.LevelHooks{})
-	h := &captureHook{}
-	std.AddHook(h)
-	std.SetOutput(io.Discard)
-	defer func() {
-		std.SetOutput(out)
-		std.ReplaceHooks(hooks)
-	}()
-	fn()
-	return h.msgs
-}
 
 var (
 	reInterpEnv  = regexp.MustCompile(`services\.([^.\s]+)\.environment\.([^:\s]+)`)

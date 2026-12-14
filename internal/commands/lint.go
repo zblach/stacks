@@ -144,7 +144,7 @@ func printReport(w io.Writer, label string, fs []lint.Finding, verbose bool) int
 // gate prints a stack's lint errors and reports whether it may go up.
 func gate(w io.Writer, res *lint.Result, st *workspace.Stack) bool {
 	var errs []lint.Finding
-	for _, f := range lint.For(res.Findings, st.Name, "") {
+	for _, f := range forStackAndWorkspace(res.Findings, st.Name) {
 		if f.Level == workspace.Error {
 			errs = append(errs, f)
 		}
@@ -157,6 +157,19 @@ func gate(w io.Writer, res *lint.Result, st *workspace.Stack) bool {
 	}
 	fmt.Fprintf(w, "%s: %d lint error(s); fix them or pass --no-lint\n", st.Name, len(errs))
 	return false
+}
+
+// forStackAndWorkspace includes cross-stack findings in every stack's gate. A
+// workspace rule has no single owner, so allowing any stack to proceed would
+// bypass the lint gate for that finding.
+func forStackAndWorkspace(fs []lint.Finding, stack string) []lint.Finding {
+	var out []lint.Finding
+	for _, f := range fs {
+		if f.Stack == "*" || f.Stack == stack {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 func splitCSV(in []string) []string {

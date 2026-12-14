@@ -1,4 +1,4 @@
 # Building and testing from a clone: `mise install`, then `go test ./...`.
 # Using stacks needs none of this: releases are one static binary (see README).
 [tools]
-go = "1.26"
+go = "1.27.5"
