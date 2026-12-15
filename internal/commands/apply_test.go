@@ -101,3 +101,41 @@ func TestLintFix(t *testing.T) {
 		t.Fatalf("second pass:\n%s", r.out)
 	}
 }
+
+func TestUpAndDownFollowDependencies(t *testing.T) {
+	root := depRoot(t)
+	cfg, log := fakeCompose(t, root, "")
+	if r := stacks(t, cfg, "up", "all"); r.code != 0 {
+		t.Fatalf("up: %d %s", r.code, r.err)
+	}
+	c := calls(t, log)
+	i, j := strings.Index(c, "zauth up -d --wait"), strings.Index(c, "app up -d")
+	if i < 0 || j < 0 || i > j {
+		t.Fatalf("up order:\n%s", c)
+	}
+	stacks(t, cfg, "--yes", "down", "all")
+	c = calls(t, log)
+	i, j = strings.Index(c, "zauth down"), strings.Index(c, "app down")
+	if i < 0 || j < 0 || j > i {
+		t.Fatalf("down order (dependents first):\n%s", c)
+	}
+}
+
+func TestUpRefusesFeaturesTheHostComposeLacks(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "clean", "compose.yaml"), strings.Replace(cleanStack, "    labels:\n",
+		"    healthcheck:\n      test: [CMD, \"true\"]\n      start_interval: 2s\n    labels:\n", 1))
+	cfg, log := fakeCompose(t, root, "")
+	t.Setenv("FAKE_COMPOSE_VERSION", "2.18.1")
+	r := stacks(t, cfg, "up", "clean")
+	if r.code == 0 || strings.Contains(calls(t, log), "clean up") {
+		t.Fatalf("up ran on a file the host compose refuses: %d\n%s", r.code, calls(t, log))
+	}
+	if !strings.Contains(r.err, "compose/host-unsupported healthcheck.start_interval needs compose 2.20.2") || !strings.Contains(r.err, "compose: ") {
+		t.Fatalf("stderr:\n%s", r.err)
+	}
+	t.Setenv("FAKE_COMPOSE_VERSION", "5.8.1")
+	if r := stacks(t, cfg, "up", "clean"); r.code != 0 {
+		t.Fatalf("new compose: %d %s", r.code, r.err)
+	}
+}

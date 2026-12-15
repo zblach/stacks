@@ -47,6 +47,7 @@ defines, a container name, a URL host) and from x-stacks.depends_on; see
 				return err
 			}
 			errw, out := stderr(cmd), cmd.OutOrStdout()
+			fmt.Fprintln(errw, g.composeLine(cmd))
 			res, err := lint.Check(w, g.cfg, g.lintOptions(cmd))
 			if err != nil {
 				return err

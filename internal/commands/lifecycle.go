@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/zblach/stacks/internal/deps"
+	"github.com/zblach/stacks/internal/facts"
 	"github.com/zblach/stacks/internal/lint"
 	"github.com/zblach/stacks/internal/ui"
 	"github.com/zblach/stacks/internal/workspace"
@@ -18,8 +20,8 @@ import (
 func newCompose(g *globals, verb string) *cobra.Command {
 	var noLint bool
 	short := map[string]string{
-		"up":   "Lint, then docker compose up -d, in each stack",
-		"down": "Run docker compose down in each stack (asks first)",
+		"up":   "Lint, then docker compose up -d in each stack, in dependency order",
+		"down": "Run docker compose down in each stack, dependents first (asks first)",
 		"pull": "Run docker compose pull in each stack",
 	}[verb]
 	cmd := &cobra.Command{
@@ -34,6 +36,9 @@ func newCompose(g *globals, verb string) *cobra.Command {
 			ts, err := g.targets(cmd, w, args, pickMode{})
 			if err != nil {
 				return err
+			}
+			if verb != "pull" {
+				ts = orderTargets(w, ts, verb == "down")
 			}
 			if verb == "down" && !g.yes {
 				ok, err := ui.Confirm("Take down: " + strings.Join(targetNames(ts), " ") + "?")
@@ -51,8 +56,10 @@ func newCompose(g *globals, verb string) *cobra.Command {
 				}
 			}
 			errw := stderr(cmd)
+			fmt.Fprintln(errw, g.composeLine(cmd))
 			fmt.Fprintf(errw, "+ stacks %s %s\n", verb, strings.Join(targetNames(ts), " "))
 			r := g.compose(cmd)
+			wait := waitFor(w, ts)
 			var rs results
 			for _, t := range ts {
 				ui.Heading(errw, "== "+t.Stack.Name)
@@ -63,6 +70,9 @@ func newCompose(g *globals, verb string) *cobra.Command {
 				a := []string{verb}
 				if verb == "up" {
 					a = append(a, "-d")
+					if wait[t.Stack.Name] {
+						a = append(a, "--wait")
+					}
 				}
 				if err := r.Run(cmd.Context(), t.Stack.Dir, a...); err != nil {
 					rs.add(t.Stack.Name, "failed")
@@ -162,4 +172,49 @@ func (g *globals) transition(cmd *cobra.Command, st *workspace.Stack, act string
 		return g.compose(cmd).Run(cmd.Context(), st.Dir, "up", "-d")
 	}
 	return g.compose(cmd).Run(cmd.Context(), st.Dir, "down")
+}
+
+// orderTargets puts stack targets in dependency order (each after the stacks it
+// needs; see refs --graph), or the reverse for down. A cycle leaves the order as
+// it was: lint reports the cycle and the gate stops up.
+func orderTargets(w *workspace.Workspace, ts []target, reverse bool) []target {
+	g, _ := deps.Build(w, facts.Derive(w))
+	var names []string
+	by := map[string][]target{}
+	for _, t := range ts {
+		if _, ok := by[t.Stack.Name]; !ok {
+			names = append(names, t.Stack.Name)
+		}
+		by[t.Stack.Name] = append(by[t.Stack.Name], t)
+	}
+	order, cycle := g.Order(names)
+	if cycle != nil {
+		return ts
+	}
+	if reverse {
+		for i, j := 0, len(order)-1; i < j; i, j = i+1, j-1 {
+			order[i], order[j] = order[j], order[i]
+		}
+	}
+	var out []target
+	for _, n := range order {
+		out = append(out, by[n]...)
+	}
+	return out
+}
+
+// waitFor marks the targets another target needs stack_healthy: up waits for them.
+func waitFor(w *workspace.Workspace, ts []target) map[string]bool {
+	g, _ := deps.Build(w, facts.Derive(w))
+	in := map[string]bool{}
+	for _, t := range ts {
+		in[t.Stack.Name] = true
+	}
+	out := map[string]bool{}
+	for _, e := range g.Edges {
+		if e.Condition == workspace.StackHealthy && in[e.From] && in[e.To] {
+			out[e.To] = true
+		}
+	}
+	return out
 }

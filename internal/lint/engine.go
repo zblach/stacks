@@ -150,6 +150,9 @@ func Run(set *Set, m *Model, opt Options) []Finding {
 	}
 	// x-stacks schema ownership does not depend on policy activation.
 	out = append(out, unknownKeys(set, m)...)
+	if !off["compose/host-unsupported"] {
+		out = append(out, hostUnsupported(m, opt.ComposeVersion)...)
+	}
 	if !off["compose/host-version"] {
 		for _, f := range hostVersion(opt.ComposeVersion) {
 			if lv, ok := opt.Levels[f.Rule]; ok {
@@ -244,7 +247,7 @@ func servicePos(st *workspace.Stack, svc string, path []string) workspace.Pos {
 }
 
 // engineIDs are findings the engine emits itself; none can be ignored.
-var engineIDs = []string{"x-stacks/unknown-key", "compose/host-version", "lint/rule-crashed", "lint/require-unmet", "lint/ignored", "lint/ignore-unknown",
+var engineIDs = []string{"x-stacks/unknown-key", "compose/host-version", "compose/host-unsupported", "lint/rule-crashed", "lint/require-unmet", "lint/ignored", "lint/ignore-unknown",
 	"x-stacks/depends-unknown", "x-stacks/depends-self", "x-stacks/depends-cycle", "x-stacks/depends-disabled"}
 
 // applyIgnores drops findings named in x-stacks.lint.ignore (service or stack level)

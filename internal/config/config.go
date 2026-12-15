@@ -74,6 +74,9 @@ type Config struct {
 
 	// File is where this config came from; empty when none was found.
 	File string `yaml:"-"`
+	// ComposeFrom says where compose.command came from: "default", "STACKS_COMPOSE"
+	// or the config file.
+	ComposeFrom string `yaml:"-"`
 }
 
 // Monitor is the monitor section.
@@ -140,6 +143,9 @@ func Load(file string) (*Config, error) {
 		}
 		c.File = file
 	}
+	if len(c.Compose.Command) > 0 {
+		c.ComposeFrom = file
+	}
 	c.applyEnv()
 	c.applyDefaults()
 	if c.Updates.Source != "registry" && c.Updates.Source != "wud" {
@@ -164,6 +170,7 @@ func (c *Config) applyEnv() {
 	}
 	if v := os.Getenv("STACKS_COMPOSE"); v != "" {
 		c.Compose.Command = strings.Fields(v)
+		c.ComposeFrom = "STACKS_COMPOSE"
 	}
 }
 
@@ -175,6 +182,7 @@ func (c *Config) applyDefaults() {
 	c.Root = Expand(c.Root)
 	if len(c.Compose.Command) == 0 {
 		c.Compose.Command = []string{"docker", "compose"}
+		c.ComposeFrom = "default"
 	}
 	if c.Updates.Source == "" {
 		c.Updates.Source = "registry"

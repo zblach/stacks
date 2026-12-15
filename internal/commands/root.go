@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os/exec"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/zblach/stacks/internal/compose"
@@ -103,6 +105,30 @@ func (g *globals) compose(cmd *cobra.Command) *compose.Runner {
 	r := compose.New(g.cfg.Compose.Command)
 	r.Stdout, r.Stderr = cmd.OutOrStdout(), cmd.ErrOrStderr()
 	return r
+}
+
+// composeLine says which compose runs: the command, the binary PATH resolves it
+// to, its version, and where the setting came from. "docker compose" is Docker's
+// CLI plugin, which docker finds in its own plugin directories, not on PATH.
+func (g *globals) composeLine(cmd *cobra.Command) string {
+	c := g.cfg.Compose.Command
+	bin, err := exec.LookPath(c[0])
+	if err != nil {
+		bin = c[0] + " (not found on PATH)"
+	}
+	if g.composeVersion == nil {
+		v := g.compose(cmd).Version(cmd.Context())
+		g.composeVersion = &v
+	}
+	v := *g.composeVersion
+	if v == "" {
+		v = "unknown version"
+	}
+	what := strings.Join(c, " ")
+	if len(c) > 1 && c[1] == "compose" && strings.HasSuffix(c[0], "docker") {
+		what += " (Docker CLI plugin)"
+	}
+	return fmt.Sprintf("compose: %s %s via %s, from %s", what, v, bin, g.cfg.ComposeFrom)
 }
 
 func stderr(cmd *cobra.Command) io.Writer { return cmd.ErrOrStderr() }

@@ -72,6 +72,9 @@ to undo. The report afterwards is of the fixed files.`,
 					}
 				}
 			}
+			if verbose {
+				fmt.Fprintln(stderr(cmd), g.composeLine(cmd))
+			}
 			res, err := lint.Check(w, g.cfg, opt)
 			if err != nil {
 				return err

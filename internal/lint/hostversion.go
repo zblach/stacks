@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/zblach/stacks/internal/workspace"
+	"go.yaml.in/yaml/v3"
 )
 
 // Compose release whose loader (compose-go v2.17.0) stacks validates with. Bump
@@ -58,4 +59,104 @@ func vparts(v string) []int {
 		out = append(out, n)
 	}
 	return out
+}
+
+// hostFeatures are Compose file features newer than some Compose releases. A file
+// that uses one is refused by an older compose ("Additional property ... is not
+// allowed"), so on such a host it's an ERROR and up stops before compose does.
+var hostFeatures = []struct {
+	path []string // under a service; "" first element: top level
+	tag  string   // a YAML tag instead of a key
+	min  string
+	what string
+}{
+	{path: []string{"healthcheck", "start_interval"}, min: "2.20.2", what: "healthcheck.start_interval"},
+	{path: []string{"", "include"}, min: "2.20.0", what: "top-level include"},
+	{path: []string{"env_file", "*", "required"}, min: "2.24.0", what: "env_file required"},
+	{tag: "!reset", min: "2.24.0", what: "the !reset tag"},
+	{tag: "!override", min: "2.24.4", what: "the !override tag"},
+}
+
+// hostUnsupported reports each use of a feature the configured compose (version v)
+// is too old for. Unknown version: nothing.
+func hostUnsupported(m *Model, v string) []Finding {
+	if v == "" {
+		return nil
+	}
+	var out []Finding
+	for _, sm := range m.Stacks {
+		st := sm.Stack
+		if st.Source == nil {
+			continue
+		}
+		for _, feat := range hostFeatures {
+			if !versionLess(v, feat.min) {
+				continue
+			}
+			msg := func() string {
+				return fmt.Sprintf("%s needs compose %s or newer; this host's compose is %s, so it refuses the file. Drop it, or set compose.command to a newer compose", feat.what, feat.min, v)
+			}
+			switch {
+			case feat.tag != "":
+				if line := tagLine(st.Source.Node(), feat.tag); line > 0 {
+					out = append(out, Finding{Level: workspace.Error, Rule: "compose/host-unsupported", Stack: st.Name, Pos: workspace.Pos{Line: line}, Message: msg()})
+				}
+			case feat.path[0] == "":
+				if st.Source.Node(feat.path[1:]...) != nil {
+					out = append(out, Finding{Level: workspace.Error, Rule: "compose/host-unsupported", Stack: st.Name, Pos: st.Source.KeyPos(feat.path[1:]...), Message: msg()})
+				}
+			default:
+				for _, svc := range st.ServiceOrder {
+					base := append([]string{"services", svc}, feat.path...)
+					if pos, ok := findPath(st.Source, base); ok {
+						out = append(out, Finding{Level: workspace.Error, Rule: "compose/host-unsupported", Stack: st.Name, Service: svc, Pos: pos, Message: msg()})
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// findPath looks up a key path where "*" matches any list item.
+func findPath(src *workspace.Source, path []string) (workspace.Pos, bool) {
+	for i, p := range path {
+		if p != "*" {
+			continue
+		}
+		n := src.Node(path[:i]...)
+		if n == nil {
+			return workspace.Pos{}, false
+		}
+		for _, item := range n.Content {
+			if item.Kind != yaml.MappingNode {
+				continue
+			}
+			for j := 0; j+1 < len(item.Content); j += 2 {
+				if item.Content[j].Value == path[i+1] {
+					return workspace.Pos{Line: item.Content[j].Line, Col: item.Content[j].Column}, true
+				}
+			}
+		}
+		return workspace.Pos{}, false
+	}
+	if src.Node(path...) == nil {
+		return workspace.Pos{}, false
+	}
+	return src.KeyPos(path...), true
+}
+
+func tagLine(n *yaml.Node, tag string) int {
+	if n == nil {
+		return 0
+	}
+	if n.Tag == tag {
+		return n.Line
+	}
+	for _, c := range n.Content {
+		if l := tagLine(c, tag); l > 0 {
+			return l
+		}
+	}
+	return 0
 }
