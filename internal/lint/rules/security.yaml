@@ -21,6 +21,24 @@ rules:
     check: '!("ALL" in service.spec[?"cap_drop"].orValue([]))'
     message: "'no cap_drop: [ALL]'"
 
+  - id: security/init-s6
+    level: error
+    doc: >-
+      s6-overlay images (every linuxserver.io image) run /init, which must be PID 1.
+      init: true puts tini there instead, and the container exits at once with
+      "s6-overlay-suexec: fatal: can only run as pid 1". s6 already reaps zombies.
+    check: >-
+      re(service.image.ref, "(^|/)linuxserver/")
+      && string(service.spec[?"init"].orValue(false)) == "true"
+    message: "'init: true on an s6-overlay image: it must run as PID 1, drop init'"
+    at: '["init"]'
+    examples:
+      fires: |
+        image: lscr.io/linuxserver/qbittorrent:5.3.1
+        init: true
+      passes: |
+        image: lscr.io/linuxserver/qbittorrent:5.3.1
+
   - id: security/no-new-privileges
     level: warn
     doc: no-new-privileges stops setuid binaries from gaining privileges.

@@ -194,7 +194,15 @@ func (f *fixer) containerName(name string, svc *yaml.Node, n int) {
 	f.note("%s: container_name %s", name, v)
 }
 
-// hardening: restart policy, init, every capability dropped, no setuid escalation.
+// s6Image matches images whose entrypoint is s6-overlay's /init, which must run
+// as PID 1: init: true puts tini there and the container dies with
+// "s6-overlay-suexec: fatal: can only run as pid 1". linuxserver.io ships them all.
+var s6Image = regexp.MustCompile(`(^|/)linuxserver/`)
+
+// S6Image reports an s6-overlay image (see security/init-s6).
+func S6Image(image string) bool { return s6Image.MatchString(image) }
+
+// hardening: restart policy, init (except on s6-overlay images), every capability dropped, no setuid escalation.
 // read_only is left alone: too many images need a writable root to guess.
 func (f *fixer) hardening(name string, svc *yaml.Node) {
 	var added []string
@@ -202,7 +210,7 @@ func (f *fixer) hardening(name string, svc *yaml.Node) {
 		setAfter(svc, "restart", scalar("unless-stopped"), "container_name", "image")
 		added = append(added, "restart")
 	}
-	if _, v := get(svc, "init"); v == nil {
+	if _, v := get(svc, "init"); v == nil && !S6Image(imageOf(svc)) {
 		setAfter(svc, "init", boolean(true), "container_name", "image", "restart")
 		added = append(added, "init")
 	}

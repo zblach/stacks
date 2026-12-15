@@ -239,3 +239,16 @@ func TestApplyDerivedLabels(t *testing.T) {
 		t.Errorf("second run changed the file")
 	}
 }
+
+func TestNoInitOnS6Images(t *testing.T) {
+	r, err := fix.Apply([]byte("services:\n  qb:\n    image: lscr.io/linuxserver/qbittorrent:5.3.1\n  web:\n    image: nginx:1.27.0\n"),
+		fix.Options{Stack: "qb", Env: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(r.Data)
+	qb, web, _ := strings.Cut(out, "  web:")
+	if strings.Contains(qb, "init:") || !strings.Contains(web, "init: true") {
+		t.Errorf("init belongs on nginx, not on the s6 image:\n%s", out)
+	}
+}
