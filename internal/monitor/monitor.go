@@ -188,6 +188,11 @@ func Build(w *workspace.Workspace, f *facts.Facts, cfg *config.Config) *Plan {
 				logs = strings.ReplaceAll(p.LogsURL, "{container}", url.QueryEscape(container))
 			}
 			mk := func(kind, u, nameSuffix string, cs []string) *Probe {
+				// The kind is in the name, so the dashboard says what a green dot
+				// means: (http) the app answered, (docker) Docker calls it healthy.
+				if nameSuffix == "" {
+					nameSuffix = " (" + kind + ")"
+				}
 				return &Probe{Stack: st.Name, Service: name, Name: firstNonEmpty(set.Name, name) + nameSuffix,
 					Group: group, Kind: kind, URL: u, Interval: firstNonEmpty(set.Interval, mc.Interval),
 					Conditions: cs, Container: container, LogsURL: logs}
@@ -219,10 +224,7 @@ func Build(w *workspace.Workspace, f *facts.Facts, cfg *config.Config) *Plan {
 				ss.Uncovered = "routed, but no loadbalancer port says where it listens; set x-stacks.monitor.port or the router's loadbalancer.server.port"
 			}
 			for _, tp := range set.TCP {
-				suffix := ""
-				if len(ss.Probes) > 0 || len(set.TCP) > 1 {
-					suffix = " tcp/" + tp
-				}
+				suffix := " (tcp/" + tp + ")"
 				ss.Probes = append(ss.Probes, mk("tcp", "tcp://"+host+":"+tp, suffix, []string{"[CONNECTED] == true"}))
 			}
 			if len(ss.Probes) == 0 && ss.Uncovered == "" && p.DockerURL != "" {

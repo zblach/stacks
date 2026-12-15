@@ -135,9 +135,9 @@ func TestBuildDerivesProbes(t *testing.T) {
 		got[pr.Group+"/"+pr.Name] = pr.URL
 	}
 	want := map[string]string{
-		"app/web":       "http://app-web:80/healthz",      // healthcheck path, same port
-		"app/py":        "http://app-py:1970/ping",        // python http.client healthcheck
-		"dozzle/dozzle": "http://dozzle:8080/healthcheck", // known route; exec healthcheck has no path
+		"app/web (http)":       "http://app-web:80/healthz",      // healthcheck path, same port
+		"app/py (http)":        "http://app-py:1970/ping",        // python http.client healthcheck
+		"dozzle/dozzle (http)": "http://dozzle:8080/healthcheck", // known route; exec healthcheck has no path
 	}
 	for k, v := range want {
 		if got[k] != v {
@@ -200,7 +200,7 @@ func TestOverridesAndTCP(t *testing.T) {
 			found = pr
 		}
 	}
-	if found == nil || found.URL != "tcp://app-peer:6881" || found.Name != "Peers" || found.Group != "Torrents" || found.Conditions[0] != "[CONNECTED] == true" {
+	if found == nil || found.URL != "tcp://app-peer:6881" || found.Name != "Peers (tcp/6881)" || found.Group != "Torrents" || found.Conditions[0] != "[CONNECTED] == true" {
 		t.Fatalf("peer probe: %+v", found)
 	}
 }
