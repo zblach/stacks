@@ -137,3 +137,15 @@ func TestWUDSource(t *testing.T) {
 		t.Errorf("bumps %+v notes %+v err %v", bs, ns, err)
 	}
 }
+
+// Shape matching alone never leaps majors: linuxserver keeps old base-image tags
+// like 20.04.1 beside qbittorrent 5.x.
+func TestNewestCapsMajorJumpWithoutInclude(t *testing.T) {
+	tags := []string{"5.1.4", "5.3.1", "5.3.2", "6.0.0", "14.2.0", "20.04.1"}
+	if got, _ := Newest("5.3.1", tags, "", ""); got != "6.0.0" {
+		t.Fatalf("shape-only: got %s, want 6.0.0", got)
+	}
+	if got, _ := Newest("5.3.1", tags, `^\d+\.\d+\.\d+$`, ""); got != "20.04.1" {
+		t.Fatalf("an explicit include owns the choice: got %s", got)
+	}
+}

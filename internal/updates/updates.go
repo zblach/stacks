@@ -140,8 +140,22 @@ func Newest(current string, tags []string, include, exclude string) (string, err
 	if !inc.MatchString(current) {
 		return "", fmt.Errorf("current tag %s doesn't match the include filter %s", current, inc)
 	}
+	// Shape-only matching can't tell a version from a date or a base-image tag
+	// (linuxserver's 20.04.1 next to qbittorrent 5.x), so without an explicit
+	// include it never proposes more than one major step at a time.
+	maxMajor := -1
+	if include == "" {
+		if n := nums(current); len(n) > 0 {
+			maxMajor = n[0] + 1
+		}
+	}
 	var ok []string
 	for _, t := range tags {
+		if maxMajor >= 0 {
+			if n := nums(t); len(n) > 0 && n[0] > maxMajor {
+				continue
+			}
+		}
 		if inc.MatchString(t) && (exc == nil || !exc.MatchString(t)) && compare(t, current) > 0 {
 			ok = append(ok, t)
 		}
