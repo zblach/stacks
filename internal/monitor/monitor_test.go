@@ -300,3 +300,16 @@ func TestDockerHealthThroughTheMonitorsProxy(t *testing.T) {
 		t.Fatalf("docker-probed service status: %+v", ss)
 	}
 }
+
+func TestHealthPathsWant200(t *testing.T) {
+	p := plan(t, fixture(t), nil)
+	for _, pr := range p.Probes {
+		want := "[STATUS] < 400"
+		if strings.HasSuffix(pr.URL, "/healthz") || strings.HasSuffix(pr.URL, "/ping") || strings.HasSuffix(pr.URL, "/healthcheck") {
+			want = "[STATUS] == 200"
+		}
+		if pr.Kind == "http" && pr.Conditions[len(pr.Conditions)-1] != want {
+			t.Errorf("%s: %v, want %s", pr.URL, pr.Conditions, want)
+		}
+	}
+}

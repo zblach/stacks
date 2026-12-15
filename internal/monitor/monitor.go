@@ -208,7 +208,13 @@ func Build(w *workspace.Workspace, f *facts.Facts, cfg *config.Config) *Plan {
 				if path == "" {
 					path = knownPath(sc.Image)
 				}
-				ss.Probes = append(ss.Probes, mk("http", "http://"+host+":"+port+path, "", httpConds))
+				cs := httpConds
+				if path != "/" && len(mc.Conditions) == 0 && len(set.Conditions) == 0 {
+					// A health route answers 200 or it's unwell. Only the / fallback
+					// keeps < 400: many apps redirect / to their login page.
+					cs = connected([]string{"[STATUS] == 200"})
+				}
+				ss.Probes = append(ss.Probes, mk("http", "http://"+host+":"+port+path, "", cs))
 			case routed:
 				ss.Uncovered = "routed, but no loadbalancer port says where it listens; set x-stacks.monitor.port or the router's loadbalancer.server.port"
 			}
