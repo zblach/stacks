@@ -74,7 +74,8 @@ rules:
       With the wud ruleset disabled (WUD retired), wud.* labels do nothing. lint --fix
       or apply --fix moves the update policy they carry into x-stacks.update (a
       wud.tag.include that isn't just the tag's own shape becomes update.tag,
-      wud.tag.exclude becomes update.exclude, wud.watch=false becomes update.skip),
+      wud.tag.exclude becomes update.exclude, wud.watch=false or wud.watch.digest=true
+      becomes update.skip, so a floating tag like pg18 is never bumped to pg19),
       then removes them.
     check: service.spec.labels.filter(k, k.startsWith("wud."))
     message: "item + ' does nothing: the wud ruleset is disabled'"
@@ -92,7 +93,9 @@ rules:
           key: update.skip
           value: >-
             {service.spec.labels[?"wud.watch"].orValue("") == "false"
-            ? "opted out of update checks (was wud.watch=false)" : ""}
+            ? "opted out of update checks (was wud.watch=false)"
+            : service.spec.labels[?"wud.watch.digest"].orValue("") == "true"
+            ? "floating tag, follows its digest (apply --pull) (was wud.watch.digest=true)" : ""}
       - label.rm: "wud.*"
     examples:
       fires: |

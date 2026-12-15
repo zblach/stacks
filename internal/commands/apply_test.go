@@ -202,6 +202,14 @@ func TestWudRetireMovesPolicy(t *testing.T) {
     labels:
       wud.tag.include: ^\d+\.\d+$$
       wud.watch: "false"
+  pg:
+    container_name: pg
+    image: postgres:pg18
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    labels:
+      wud.watch: "true"
+      wud.watch.digest: "true"
 `)
 	cfg, _ := fakeCompose(t, root, "")
 	b, _ := os.ReadFile(cfg)
@@ -227,6 +235,15 @@ func TestWudRetireMovesPolicy(t *testing.T) {
     x-stacks:
       update:
         skip: opted out of update checks (was wud.watch=false)
+
+  pg:
+    container_name: pg
+    image: postgres:pg18
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    x-stacks:
+      update:
+        skip: floating tag, follows its digest (apply --pull) (was wud.watch.digest=true)
 `
 	if string(got) != want {
 		t.Fatalf("%d %s%s\ngot:\n%s", r.code, r.out, r.err, got)
