@@ -260,3 +260,12 @@ func TestPublicHostOf(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestHTTPProbesNeedAConnection(t *testing.T) {
+	if got := connected([]string{"[STATUS] < 400"}); len(got) != 2 || got[0] != "[CONNECTED] == true" {
+		t.Errorf("default: %v", got)
+	}
+	if got := connected([]string{"[CONNECTED] == true", "[STATUS] == 200"}); len(got) != 2 {
+		t.Errorf("already tested: %v", got)
+	}
+}

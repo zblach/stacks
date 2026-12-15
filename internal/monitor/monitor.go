@@ -183,9 +183,9 @@ func Build(w *workspace.Workspace, f *facts.Facts, cfg *config.Config) *Plan {
 					Group: group, Kind: kind, URL: u, Interval: firstNonEmpty(set.Interval, mc.Interval),
 					Conditions: cs, Container: container, LogsURL: logs}
 			}
-			httpConds := conds
+			httpConds := connected(conds)
 			if len(set.Conditions) > 0 {
-				httpConds = set.Conditions
+				httpConds = connected(set.Conditions)
 			}
 			routed := fs != nil && fs.Traefik != nil && fs.Traefik.Enabled && len(fs.Traefik.Routers) > 0
 			switch port := firstNonEmpty(set.Port, routerPort(fs)); {
@@ -446,4 +446,16 @@ func firstNonEmpty(ss ...string) string {
 		}
 	}
 	return ""
+}
+
+// connected puts [CONNECTED] == true in front of HTTP conditions that don't test
+// it. Gatus reports a failed request (DNS, refused, timeout) as [STATUS] 0, and
+// 0 < 400 passes: without it, a dead container shows healthy.
+func connected(conds []string) []string {
+	for _, c := range conds {
+		if strings.Contains(c, "[CONNECTED]") {
+			return conds
+		}
+	}
+	return append([]string{"[CONNECTED] == true"}, conds...)
 }

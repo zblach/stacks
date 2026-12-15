@@ -88,7 +88,7 @@ type Monitor struct {
 	// monitor's own config mount (Gatus: <GATUS_CONFIG_PATH dir>/stacks.yaml).
 	Output     string   `yaml:"output"`
 	Interval   string   `yaml:"interval"`   // per endpoint; empty: the monitor's default
-	Conditions []string `yaml:"conditions"` // HTTP endpoints; default [STATUS] < 400
+	Conditions []string `yaml:"conditions"` // HTTP endpoints; default [STATUS] < 400 ([CONNECTED] == true is always added)
 	Alerts     []string `yaml:"alerts"`     // alert types on every endpoint (gatus: ntfy, discord, ...)
 	Logs       struct {
 		// URL links an endpoint to its container's logs; {container} is replaced.
