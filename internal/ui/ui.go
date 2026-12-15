@@ -84,6 +84,17 @@ func ChooseMany(title string, options ...string) ([]string, error) {
 	return v, err
 }
 
+// ChooseAll is ChooseMany with every option ticked to start: enter takes them all.
+func ChooseAll(title string, options ...string) ([]string, error) {
+	var v []string
+	opts := huh.NewOptions(options...)
+	for i := range opts {
+		opts[i] = opts[i].Selected(true)
+	}
+	err := run(huh.NewMultiSelect[string]().Title(title).Options(opts...).Value(&v))
+	return v, err
+}
+
 // Input asks for a line, with a default shown as a placeholder and used on Enter.
 func Input(title, def string) (string, error) {
 	var v string

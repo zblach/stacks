@@ -30,6 +30,7 @@ type pickMode struct {
 	defaultAll bool // no args: every enabled stack (lint, status); else ask
 	services   bool // stack/service targets allowed (lint)
 	disabled   bool // with defaultAll or 'all', include disabled stacks too (status)
+	pickAll    bool // with defaultAll: on a terminal without --yes, offer them all ticked (apply)
 }
 
 // targets resolves args. 'all' and the defaults skip disabled stacks (and say so);
@@ -60,6 +61,22 @@ func (g *globals) targets(cmd *cobra.Command, w *workspace.Workspace, args []str
 	switch {
 	case len(args) == 1 && args[0] == "all":
 		return every()
+	case len(args) == 0 && m.defaultAll && m.pickAll && !g.yes && ui.Interactive():
+		ts, err := every()
+		if err != nil {
+			return nil, err
+		}
+		picked, err := ui.ChooseAll("Stacks (x or space to untick, enter to go)", targetNames(ts)...)
+		if err != nil {
+			return nil, err
+		}
+		if len(picked) == 0 {
+			return nil, errors.New("nothing picked")
+		}
+		if len(picked) == len(ts) {
+			return ts, nil
+		}
+		args = picked
 	case len(args) == 0 && m.defaultAll:
 		return every()
 	case len(args) == 0:

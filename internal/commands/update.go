@@ -20,9 +20,10 @@ func newUpdate(g *globals) *cobra.Command {
 	var source string
 	cmd := &cobra.Command{
 		Use:   "update [stack...|all]",
-		Short: "Bump image tags in compose.yaml, then pull and up (asks once)",
+		Short: "Bump image tags in compose.yaml, then pull and up (pick which)",
 		Long: `update finds newer tags (updates.source: registry, the default, or wud), writes
-them into compose.yaml and shows the diff, asks once for the whole batch, then
+them into compose.yaml and shows the diff, offers every bump ticked (untick any
+to leave for later), then
 lint-gates and pulls every stack before any stack is recreated. A stack that fails
 the gate or the pull keeps running as it was (its file stays bumped: fix it, or
 git checkout it).
@@ -87,12 +88,36 @@ images are left to 'stacks apply --pull'.`,
 				return nil
 			}
 			if !g.yes {
-				ok, err := ui.Confirm("Apply?")
+				// One prompt: every bump ticked; untick what to leave for later.
+				label := func(b updates.Bump) string {
+					return b.Stack + "/" + b.Service + "  " + b.Current + " → " + b.Latest
+				}
+				var opts []string
+				for _, b := range bumps {
+					opts = append(opts, label(b))
+				}
+				picked, err := ui.ChooseAll("Apply which? (x or space to untick, enter to go)", opts...)
 				if err != nil {
 					return err
 				}
-				if !ok {
+				if len(picked) == 0 {
 					return nil
+				}
+				if len(picked) < len(bumps) {
+					keep := map[string]bool{}
+					for _, p := range picked {
+						keep[p] = true
+					}
+					var sub []updates.Bump
+					for _, b := range bumps {
+						if keep[label(b)] {
+							sub = append(sub, b)
+						}
+					}
+					bumps = sub
+					if edits, originals, order, err = applyBumps(w, bumps); err != nil {
+						return err
+					}
 				}
 			}
 			// Refuse to apply a preview if any source file changed while the user

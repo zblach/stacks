@@ -50,8 +50,9 @@ Dependencies come from references (a router using a middleware another stack
 defines, a container name, a URL host) and from x-stacks.depends_on; see
 'stacks refs --graph'. Health is whatever the file's own healthchecks say.
 --pull also pulls (up --pull always), for :latest and digest-following images.
---dry-run prints the plan and writes nothing. Without --yes it asks once, after
-the plan.`,
+--dry-run prints the plan and writes nothing. With no stacks named, on a
+terminal and without --yes, it first offers every stack ticked (untick to skip
+some); then it asks once, after the plan.`,
 		ValidArgsFunction: g.completeStacks(nil, true, false),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return g.apply(cmd, args, o)
@@ -126,9 +127,12 @@ func (g *globals) apply(cmd *cobra.Command, args []string, o applyOptions) error
 	if err != nil {
 		return err
 	}
-	ts, err := g.targets(cmd, w, args, pickMode{defaultAll: true, disabled: true})
+	ts, err := g.targets(cmd, w, args, pickMode{defaultAll: true, disabled: true, pickAll: true})
 	if err != nil {
 		return err
+	}
+	if len(args) == 0 && len(ts) < len(w.Stacks) {
+		args = targetNames(ts) // a subset was picked; don't ask again below
 	}
 	errw, out := stderr(cmd), cmd.OutOrStdout()
 	if w, err = g.prepareFiles(cmd, w, targetNames(ts), o); err != nil {
