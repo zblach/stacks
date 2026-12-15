@@ -227,9 +227,13 @@ func Build(w *workspace.Workspace, f *facts.Facts, cfg *config.Config) *Plan {
 				suffix := " (tcp/" + tp + ")"
 				ss.Probes = append(ss.Probes, mk("tcp", "tcp://"+host+":"+tp, suffix, []string{"[CONNECTED] == true"}))
 			}
-			if len(ss.Probes) == 0 && ss.Uncovered == "" && p.DockerURL != "" {
+			// Docker health rides along with every probe: HTTP red + docker green
+			// means the app runs but its web side is broken; both red, it's down.
+			if ss.Uncovered == "" && p.DockerURL != "" {
+				if len(ss.Probes) == 0 {
+					ss.Reachable = true // asked of Docker, not of the container
+				}
 				ss.Probes = append(ss.Probes, mk("docker", dockerProbeURL(p.DockerURL, container), "", dockerConds(ss.Healthcheck)))
-				ss.Reachable = true // asked of Docker, not of the container
 			}
 			if len(ss.Probes) == 0 && ss.Uncovered == "" && fs != nil {
 				for _, pp := range fs.Ports {

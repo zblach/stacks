@@ -280,13 +280,17 @@ func TestDockerHealthThroughTheMonitorsProxy(t *testing.T) {
 	if p.DockerURL != "http://gatus-socket-proxy:2375" {
 		t.Fatalf("docker url %q", p.DockerURL)
 	}
-	var db, web *Probe
+	var db, web, webDocker *Probe
 	for _, pr := range p.Probes {
 		switch pr.Container {
 		case "books-db":
 			db = pr
 		case "app-web":
-			web = pr
+			if pr.Kind == "docker" {
+				webDocker = pr
+			} else {
+				web = pr
+			}
 		}
 	}
 	if db == nil || db.Kind != "docker" || !strings.Contains(db.URL, "/containers/json?all=true&filters=") ||
@@ -295,6 +299,9 @@ func TestDockerHealthThroughTheMonitorsProxy(t *testing.T) {
 	}
 	if web == nil || web.Kind != "http" {
 		t.Fatalf("routed services keep their HTTP probe: %+v", web)
+	}
+	if webDocker == nil || !strings.Contains(webDocker.URL, "app-web") {
+		t.Fatalf("routed services also get a docker probe: %+v", webDocker)
 	}
 	if ss := p.Services["books/postgres"]; !ss.Reachable || ss.Uncovered != "" {
 		t.Fatalf("docker-probed service status: %+v", ss)
