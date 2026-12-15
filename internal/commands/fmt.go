@@ -34,7 +34,9 @@ func (g *globals) fmtStack(cmd *cobra.Command, st *workspace.Stack, check bool) 
 		return "failed", err
 	}
 	if string(formatted) == string(data) {
-		fmt.Fprintf(out, "%s: already canonical\n", st.Name)
+		if !g.quietFmt {
+			fmt.Fprintf(out, "%s: already canonical\n", st.Name)
+		}
 		return "unchanged", nil
 	}
 	showDiff(out, st.File, data, formatted)

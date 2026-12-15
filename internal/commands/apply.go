@@ -85,16 +85,26 @@ func (g *globals) prepareFiles(cmd *cobra.Command, w *workspace.Workspace, names
 			return nil, err
 		}
 	}
+	g.quietFmt = true
+	defer func() { g.quietFmt = false }()
+	canonical := 0
 	for _, n := range names {
 		st := w.Get(n)
 		if st == nil || st.Source == nil { // fmt needs a file that parses; lint says why
 			continue
 		}
-		if _, err := g.fmtStack(cmd, st, o.dryRun); errors.Is(err, ui.ErrNoTTY) {
+		state, err := g.fmtStack(cmd, st, o.dryRun)
+		if state == "unchanged" {
+			canonical++
+		}
+		if errors.Is(err, ui.ErrNoTTY) {
 			fmt.Fprintf(errw, "%s: not formatted (no terminal to ask; pass --yes)\n", n)
 		} else if err != nil {
 			return nil, fmt.Errorf("%s: %w", n, err)
 		}
+	}
+	if canonical > 0 {
+		ui.PrintLevel(errw, ui.LevelInfo, fmt.Sprintf("fmt: %d of %d files already canonical", canonical, len(names)))
 	}
 	w, err := g.load(cmd.Context())
 	if err != nil {
@@ -127,7 +137,7 @@ func (g *globals) apply(cmd *cobra.Command, args []string, o applyOptions) error
 	if ts, err = g.targets(cmd, w, args, pickMode{defaultAll: true, disabled: true}); err != nil {
 		return err
 	}
-	fmt.Fprintln(errw, g.composeLine(cmd))
+	ui.PrintLevel(errw, ui.LevelInfo, g.composeLine(cmd))
 	res, err := lint.Check(w, g.cfg, g.lintOptions(cmd))
 	if err != nil {
 		return err
@@ -192,28 +202,34 @@ func (g *globals) apply(cmd *cobra.Command, args []string, o applyOptions) error
 	}
 
 	ui.Bold(out, "plan:")
+	downW := ui.Styled(ui.LevelError, "down")
+	upW := ui.Styled(ui.LevelOK, "up  ")
+	note := func(s string) string { return ui.Styled(ui.LevelInfo, s) }
 	for _, n := range downOrder {
-		fmt.Fprintf(out, "  down  %s (disabled)\n", n)
+		ui.Println(out, "  "+downW+"  "+ui.Strong(n)+note(" (disabled)"))
 	}
 	for _, p := range orphans {
-		fmt.Fprintf(out, "  down  %s (no compose file in %s)\n", p.Name, filepath.Dir(firstFile(p)))
+		ui.Println(out, "  "+downW+"  "+ui.Strong(p.Name)+note(" (no compose file in "+filepath.Dir(firstFile(p))+")"))
 	}
 	for _, n := range upOrder {
 		var needs []string
 		for _, e := range gr.Needs(n) {
 			needs = append(needs, e.To)
 		}
-		line := "  up    " + n
+		line := "  " + upW + "  " + ui.Strong(n)
 		if wait[n] {
 			line += " --wait"
 		}
 		if len(needs) > 0 {
-			line += "  (after " + strings.Join(needs, ", ") + ")"
+			line += note("  (after " + strings.Join(needs, ", ") + ")")
 		}
 		if tk := takeovers[n]; tk != nil {
-			line += "  (first: down project " + strings.Join(tk.old, ", ") + ", volumes kept)"
+			line += ui.Styled(ui.LevelWarn, "  (first: down project "+strings.Join(tk.old, ", ")+", volumes kept)")
 		}
-		fmt.Fprintln(out, line)
+		ui.Println(out, line)
+	}
+	if len(downOrder)+len(orphans)+len(upOrder) == 0 {
+		ui.PrintLevel(out, ui.LevelInfo, "  nothing to do")
 	}
 	if o.dryRun {
 		return nil

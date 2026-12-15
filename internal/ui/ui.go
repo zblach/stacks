@@ -117,6 +117,28 @@ func PrintLevel(w io.Writer, level Level, line string) {
 	lipgloss.Fprintln(w, st.Render(line))
 }
 
+// Styled renders s in a level's colour, for building a line from parts.
+func Styled(level Level, s string) string {
+	switch level {
+	case LevelError, LevelFailed:
+		return errStyle.Render(s)
+	case LevelWarn, LevelWarnState:
+		return warnStyle.Render(s)
+	case LevelOK:
+		return okStyle.Render(s)
+	case LevelInfo:
+		return infoStyle.Render(s)
+	}
+	return s
+}
+
+// Strong renders s bold.
+func Strong(s string) string { return boldStyle.Render(s) }
+
+// Println prints a line built from Styled parts; colour is dropped where the
+// writer isn't a terminal.
+func Println(w io.Writer, line string) { lipgloss.Fprintln(w, line) }
+
 // Heading prints "== name" the way bash's gum style did.
 func Heading(w io.Writer, s string) { lipgloss.Fprintln(w, headStyle.Render(s)) }
 

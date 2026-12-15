@@ -24,6 +24,7 @@ type globals struct {
 	cfg            *config.Config
 	env            []string // interpolation env for tests; nil means the process env
 	composeVersion *string  // cached compose version; nil until asked
+	quietFmt       bool     // fmt says nothing about files already canonical (apply)
 }
 
 // NewRoot builds the stacks command tree.
