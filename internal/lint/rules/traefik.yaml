@@ -84,6 +84,8 @@ rules:
       'router ' + item.name + ' lacks ' + item.missing.join(" and ")
       + '; add it, or set x-stacks.auth.exempt: <reason> on the service if the app has its own auth'
     at: '["labels", "traefik.http.routers." + item.name + ".middlewares"]'
+    fix:
+      - traefik.middleware.add: {name: '{item.missing_refs.join(",")}', router: '{item.name}', position: first}
 
   - id: traefik/auth-header-trust
     level: error

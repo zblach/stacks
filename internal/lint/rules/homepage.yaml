@@ -88,3 +88,24 @@ rules:
     doc: A service without a tile.
     check: '!service.spec.labels.exists(k, k.startsWith("homepage."))'
     message: "'no homepage labels'"
+
+  - id: homepage/orphan-labels
+    level: warn
+    when_disabled: homepage
+    doc: >-
+      With the homepage ruleset disabled (Homepage retired), homepage.* labels do
+      nothing. lint --fix or settle --fix removes them.
+    check: service.spec.labels.filter(k, k.startsWith("homepage."))
+    message: "item + ' does nothing: the homepage ruleset is disabled'"
+    at: '["labels", item]'
+    fix:
+      - label.rm: "homepage.*"
+    examples:
+      fires: |
+        image: nginx:1.27.0
+        labels:
+          homepage.group: Apps
+      passes: |
+        image: nginx:1.27.0
+      fixed: |
+        image: nginx:1.27.0

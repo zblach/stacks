@@ -22,6 +22,10 @@ type Options struct {
 	// Env is the stack's current .env, so a moved secret neither clobbers nor
 	// duplicates a key. Values are compared, never printed.
 	Env map[string]string
+	// Labels returns labels a service should carry given its current ones (after
+	// the other fixers ran), such as dev.dozzle.url from its router host. Set
+	// whether or not the service was already routed. Nil: none.
+	Labels func(current map[string]string) map[string]string
 	// AskPort picks the container port that serves HTTP when the ports don't say
 	// (options are container ports; "" means none). Nil: no question, no router.
 	AskPort func(service string, options []string) (string, error)
@@ -113,6 +117,7 @@ func Apply(data []byte, o Options) (*Result, error) {
 		if _, svc := get(svcs, name); svc.Kind == yaml.MappingNode {
 			normalizeLabels(svc)
 			f.applyMetadata(name, svc)
+			f.applyLabels(name, svc)
 		}
 	}
 	blockStyle(root)
@@ -549,6 +554,37 @@ func (f *fixer) applyMetadata(name string, svc *yaml.Node) {
 	}
 	for _, note := range notes {
 		f.note("%s: %s", name, note)
+	}
+}
+
+// applyLabels sets what Options.Labels asks for, noting each change.
+func (f *fixer) applyLabels(name string, svc *yaml.Node) {
+	if f.o.Labels == nil {
+		return
+	}
+	_, labels := get(svc, "labels")
+	current := map[string]string{}
+	if labels != nil && labels.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(labels.Content); i += 2 {
+			current[labels.Content[i].Value] = labels.Content[i+1].Value
+		}
+	}
+	want := f.o.Labels(current)
+	ks := make([]string, 0, len(want))
+	for k := range want {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	for _, k := range ks {
+		if v, ok := current[k]; ok && v == want[k] {
+			continue
+		}
+		if labels == nil {
+			labels = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			set(svc, "labels", labels)
+		}
+		set(labels, k, scalar(want[k]))
+		f.note("%s: %s=%s", name, k, want[k])
 	}
 }
 

@@ -26,6 +26,9 @@ type Diagnostic struct {
 	Service string `json:"service,omitempty"` // empty: the whole stack
 	Pos     Pos    `json:"pos"`
 	Message string `json:"message"`
+	// Fix is set by the lint engine on a finding whose rule carries a fix: the
+	// rule and the bindings it fired with. Never serialized.
+	Fix any `json:"-"`
 }
 
 // String renders the bash-compatible text form: LEVEL stack/service:line rule message.

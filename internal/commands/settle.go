@@ -20,7 +20,8 @@ func newSettle(g *globals) *cobra.Command {
 		Use:   "settle [stack...|all]",
 		Short: "After a hand edit: fmt, lint, and bring what runs in line with the file",
 		Long: `settle is what edit runs after saving, for files changed any other way (vim, git
-pull, a patch): fmt (shows a diff, asks), lint (exit 1 on errors), then the
+pull, a patch): fmt (shows a diff, asks), the monitor file regenerated (see
+'stacks monitor'), lint (exit 1 on errors), then the
 enable/disable transition. A stack disabled but still running is offered a down; one
 enabled but not running is offered an up (lint-gated). Nothing starts or stops
 without a yes.
@@ -30,6 +31,8 @@ without a yes.
 behind your middlewares instead of published, configured tracker metadata where applicable,
 docker.sock swapped for a read-only socket proxy, cap_drop/no-new-privileges, literal secrets moved to .env,
 bare ${VARS} guarded. Learned values can be pinned in the config's style section.
+Then it applies the fixes lint rules carry (see lint --fix), such as removing
+homepage.* labels once the homepage ruleset is disabled.
 It never touches a service that's already routed, and running it twice changes
 nothing.
 
@@ -96,6 +99,11 @@ func (g *globals) settle(cmd *cobra.Command, name string, heading, fixIt bool) e
 		if err := g.fixStack(cmd, st); err != nil {
 			return err
 		}
+		// Then the fixes lint rules carry. settle runs after an edit, so the file is
+		// expected to differ from HEAD.
+		if _, err := g.ruleFixes(cmd, fixOptions{stacks: []string{name}, dirty: true}); err != nil {
+			return err
+		}
 		if w, err = g.load(cmd.Context()); err != nil {
 			return err
 		}
@@ -111,6 +119,11 @@ func (g *globals) settle(cmd *cobra.Command, name string, heading, fixIt bool) e
 			return err
 		}
 		st = w.Get(name)
+	}
+	// The monitor file follows the compose files, so regenerate it before the
+	// gate checks it.
+	if err := g.settleMonitor(cmd, w); err != nil {
+		return fmt.Errorf("monitor: %w", err)
 	}
 	res, err := lint.Check(w, g.cfg, g.lintOptions(cmd))
 	if err != nil {

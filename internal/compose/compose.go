@@ -138,3 +138,23 @@ func (r *Runner) Version(ctx context.Context) string {
 	}
 	return strings.TrimPrefix(strings.TrimSpace(string(out)), "v")
 }
+
+// Project is one row of `compose ls --format json`.
+type Project struct {
+	Name        string `json:"Name"`
+	Status      string `json:"Status"`
+	ConfigFiles string `json:"ConfigFiles"` // comma separated
+}
+
+// Ls lists the compose projects the engine knows, stopped ones included.
+func (r *Runner) Ls(ctx context.Context) ([]Project, error) {
+	out, err := r.Output(ctx, "", "ls", "-a", "--format", "json")
+	if err != nil {
+		return nil, err
+	}
+	var ps []Project
+	if len(bytes.TrimSpace(out)) == 0 {
+		return nil, nil
+	}
+	return ps, json.Unmarshal(out, &ps)
+}

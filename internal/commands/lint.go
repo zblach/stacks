@@ -18,6 +18,8 @@ func newLint(g *globals) *cobra.Command {
 		only    []string
 		disable []string
 		format  string
+		fix     string
+		dirty   bool
 	)
 	cmd := &cobra.Command{
 		Use:   "lint [stack[/service]...|all]",
@@ -27,7 +29,13 @@ load errors (YAML, schema, unset variables), then rule findings, per stack, ERRO
 first. Exits 1 when any shown target has an error.
 
 Rules see the whole workspace (a middleware defined in one stack, used in another),
-so naming a stack filters the report; it doesn't lint that stack alone.`,
+so naming a stack filters the report; it doesn't lint that stack alone.
+
+--fix applies the fixes rules carry (all of them, or --fix=rule/id,...) to the
+named stacks, re-linting between passes. It shows one diff, asks once, and writes
+every file or none; a fix that would add an ERROR anywhere writes nothing. Files
+with uncommitted changes are refused (--dirty to allow), so a fix pass is one commit
+to undo. The report afterwards is of the fixed files.`,
 		ValidArgsFunction: g.completeStacks(nil, true, true),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			w, err := g.load(cmd.Context())
@@ -41,6 +49,29 @@ so naming a stack filters the report; it doesn't lint that stack alone.`,
 			opt := g.lintOptions(cmd)
 			opt.Only = splitCSV(only)
 			opt.Disable = append(opt.Disable, splitCSV(disable)...)
+			if fix != "" {
+				fo := fixOptions{dirty: dirty, lint: &opt}
+				if fix != "all" {
+					fo.rules = splitCSV([]string{fix})
+				}
+				if !(len(args) == 0 || (len(args) == 1 && args[0] == "all")) {
+					for _, t := range ts {
+						fo.stacks = append(fo.stacks, t.Stack.Name)
+					}
+				}
+				wrote, err := g.ruleFixes(cmd, fo)
+				if err != nil {
+					return err
+				}
+				if wrote {
+					if w, err = g.load(cmd.Context()); err != nil {
+						return err
+					}
+					if ts, err = g.targets(cmd, w, args, pickMode{defaultAll: true, services: true}); err != nil {
+						return err
+					}
+				}
+			}
 			res, err := lint.Check(w, g.cfg, opt)
 			if err != nil {
 				return err
@@ -82,6 +113,9 @@ so naming a stack filters the report; it doesn't lint that stack alone.`,
 	f.StringSliceVar(&only, "only", nil, "run only these rulesets (comma separated)")
 	f.StringSliceVar(&disable, "disable", nil, "skip these rulesets or rule IDs, on top of the config's lint.disable")
 	f.StringVar(&format, "format", "text", "text or json")
+	f.StringVar(&fix, "fix", "", "apply rule fixes first: all, or rule IDs (comma separated)")
+	f.Lookup("fix").NoOptDefVal = "all"
+	f.BoolVar(&dirty, "dirty", false, "with --fix, allow files with uncommitted changes")
 	_ = cmd.RegisterFlagCompletionFunc("only", g.completeRulesets)
 	_ = cmd.RegisterFlagCompletionFunc("format", cobra.FixedCompletions([]string{"text", "json"}, cobra.ShellCompDirectiveNoFileComp))
 	return cmd

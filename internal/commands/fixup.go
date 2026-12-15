@@ -13,6 +13,7 @@ import (
 	"github.com/zblach/stacks/internal/facts"
 	"github.com/zblach/stacks/internal/fix"
 	"github.com/zblach/stacks/internal/fixstyle"
+	"github.com/zblach/stacks/internal/monitor"
 	"github.com/zblach/stacks/internal/ui"
 	"github.com/zblach/stacks/internal/updates"
 	"github.com/zblach/stacks/internal/workspace"
@@ -48,6 +49,14 @@ func (g *globals) fixUp(cmd *cobra.Command, stack string, data []byte, env map[s
 		return nil, err
 	}
 	o := fix.Options{Stack: stack, Style: style, Metadata: metadata, Env: env}
+	if monitor.Build(w, facts.Derive(w), g.cfg).Dozzle {
+		o.Labels = func(current map[string]string) map[string]string {
+			if h := monitor.PublicHostOf(current); h != "" {
+				return map[string]string{"dev.dozzle.url": "https://" + h}
+			}
+			return nil
+		}
+	}
 	if ask && ui.Interactive() {
 		o.AskPort = func(service string, options []string) (string, error) {
 			c, err := ui.Choose(service+": which container port serves the web UI?", append(options, "none")...)

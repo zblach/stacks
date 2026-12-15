@@ -1,0 +1,60 @@
+# Uptime monitoring derived from the workspace. stacks writes the monitor's
+# endpoints (Gatus first) from routers and services; these rules keep that file and
+# the services it probes honest. Active when monitor.writer is set or a Gatus
+# service runs in the workspace.
+ruleset: monitor
+integration: monitor
+x-stacks: [monitor]
+rules:
+  - id: monitor/stale
+    level: error
+    scope: workspace
+    doc: >-
+      The generated monitor file matches the compose files. settle (and stacks
+      monitor) rewrite it; a hand edit or a git pull can leave it behind.
+    check: workspace.monitor.stale != ""
+    message: >-
+      'monitor file ' + workspace.monitor.output + ' is ' + workspace.monitor.stale
+      + '; run stacks monitor (settle does it too)'
+
+  - id: monitor/setup
+    level: error
+    scope: workspace
+    doc: The monitor reads the generated file, and stacks knows where to write it.
+    check: workspace.monitor.problems
+    message: item
+
+  - id: monitor/unreachable
+    level: error
+    doc: >-
+      The monitor probes services by container name on a shared network. A probed
+      service on no network the monitor joins only ever looks down.
+    check: workspace.monitor.target != "" && service.monitor.probed && !service.monitor.reachable
+    message: >-
+      'probed by ' + workspace.monitor.target + ', which shares no network with it (monitor joins '
+      + workspace.monitor.target_networks.join(', ') + '); join one, or x-stacks.monitor.skip with a reason'
+
+  - id: monitor/uncovered
+    level: warn
+    doc: A service that serves something (a router, a declared port) gets a probe, or says why not.
+    check: service.monitor.uncovered != ""
+    message: service.monitor.uncovered
+
+  - id: monitor/healthcheck-missing
+    level: warn
+    doc: >-
+      Every service declares a compose healthcheck, so restarts, depends_on and the
+      monitor agree on what healthy means. An image HEALTHCHECK is invisible here:
+      say so in x-stacks.monitor.healthcheck.
+    check: '!service.monitor.healthcheck.present && service.monitor.healthcheck.reason == ""'
+    message: >-
+      'no healthcheck; declare one, or x-stacks.monitor.healthcheck: <reason> (e.g. image provides one)'
+    examples:
+      fires: |
+        image: nginx:1.27.0
+        labels:
+          traefik.enable: "true"
+      passes: |
+        image: nginx:1.27.0
+        healthcheck:
+          test: [CMD, wget, -qO-, http://127.0.0.1/]

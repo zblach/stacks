@@ -29,7 +29,7 @@ func RunExamples(ctx context.Context, set *Set, cfg *config.Config) ([]ExampleRe
 			if strings.TrimSpace(ex.body) == "" {
 				continue
 			}
-			got, err := runExample(ctx, cfg, r.Ruleset, ex.body)
+			got, _, err := runExample(ctx, cfg, r, ex.body)
 			if err != nil {
 				out = append(out, ExampleResult{r.ID, ex.kind, false, err.Error()})
 				continue
@@ -51,35 +51,108 @@ func RunExamples(ctx context.Context, set *Set, cfg *config.Config) ([]ExampleRe
 			}
 			out = append(out, ExampleResult{r.ID, ex.kind, ok, detail})
 		}
+		if strings.TrimSpace(r.Examples.Fixed) != "" {
+			out = append(out, fixedExample(ctx, cfg, r))
+		}
 	}
 	return out, nil
 }
 
-func runExample(ctx context.Context, cfg *config.Config, ruleset, body string) ([]Finding, error) {
-	root, err := os.MkdirTemp("", "stacks-example-")
-	if err != nil {
-		return nil, err
+// fixedExample applies the rule's fix to its fires example, compares the result
+// with examples.fixed, and checks the fix is idempotent: the fixed file doesn't
+// fire the rule, and a second pass changes nothing.
+func fixedExample(ctx context.Context, cfg *config.Config, r *Rule) ExampleResult {
+	res := ExampleResult{Rule: r.ID, Kind: "fixed"}
+	if len(r.Fix) == 0 {
+		res.Detail = "examples.fixed without a fix"
+		return res
 	}
-	defer os.RemoveAll(root)
+	got, file, err := runExample(ctx, cfg, r, r.Examples.Fires)
+	if err != nil {
+		res.Detail = err.Error()
+		return res
+	}
+	changed, _, errs := ApplyFixes(map[string][]byte{"example": file}, onlyRule(got, r.ID))
+	if len(errs) > 0 {
+		res.Detail = errs[0].Error()
+		return res
+	}
+	after, ok := changed["example"]
+	if !ok {
+		after = file
+	}
+	if want := exampleFile(r.Examples.Fixed); string(after) != want {
+		res.Detail = "fixed file:\n" + string(after) + "want:\n" + want
+		return res
+	}
+	again, _, err := runExample(ctx, cfg, r, serviceBody(after))
+	if err != nil {
+		res.Detail = "fixed file: " + err.Error()
+		return res
+	}
+	for _, f := range again {
+		if f.Rule == r.ID {
+			res.Detail = "still fires after the fix: " + f.String()
+			return res
+		}
+	}
+	if twice, _, _ := ApplyFixes(map[string][]byte{"example": after}, onlyRule(again, r.ID)); len(twice) > 0 {
+		res.Detail = "a second fix pass changed the file again"
+		return res
+	}
+	res.OK = true
+	return res
+}
+
+func onlyRule(fs []Finding, id string) []Finding {
+	var out []Finding
+	for _, f := range fs {
+		if f.Rule == id && f.Stack == "example" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func exampleFile(body string) string {
 	var b strings.Builder
 	b.WriteString("services:\n  app:\n")
 	for _, l := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
 		b.WriteString("    " + l + "\n")
 	}
-	if err := os.MkdirAll(filepath.Join(root, "example"), 0o755); err != nil {
-		return nil, err
+	return b.String()
+}
+
+// serviceBody undoes exampleFile.
+func serviceBody(file []byte) string {
+	var out []string
+	for _, l := range strings.Split(strings.TrimRight(string(file), "\n"), "\n")[2:] {
+		out = append(out, strings.TrimPrefix(l, "    "))
 	}
-	if err := os.WriteFile(filepath.Join(root, "example", "compose.yaml"), []byte(b.String()), 0o644); err != nil {
-		return nil, err
+	return strings.Join(out, "\n") + "\n"
+}
+
+func runExample(ctx context.Context, cfg *config.Config, r *Rule, body string) ([]Finding, []byte, error) {
+	root, err := os.MkdirTemp("", "stacks-example-")
+	if err != nil {
+		return nil, nil, err
+	}
+	defer os.RemoveAll(root)
+	file := exampleFile(body)
+	if err := os.MkdirAll(filepath.Join(root, "example"), 0o755); err != nil {
+		return nil, nil, err
+	}
+	if err := os.WriteFile(filepath.Join(root, "example", "compose.yaml"), []byte(file), 0o644); err != nil {
+		return nil, nil, err
 	}
 	w, err := workspace.Load(ctx, root, workspace.Options{Env: []string{}})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, st := range w.Stacks {
 		for _, d := range st.Diagnostics {
 			if d.Level == workspace.Error {
-				return nil, fmt.Errorf("example doesn't load: %s", d.String())
+				return nil, nil, fmt.Errorf("example doesn't load: %s", d.String())
 			}
 		}
 	}
@@ -87,11 +160,14 @@ func runExample(ctx context.Context, cfg *config.Config, ruleset, body string) (
 	c.Root = root
 	c.Homepage.Config = filepath.Join(root, "no-homepage")
 	f := FromConfig(&c)
-	f.Disable = nil            // examples test rules even when the config disables their rulesets
-	f.Only = []string{ruleset} // example snippets often omit integration markers
+	f.Disable = nil              // examples test rules even when the config disables their rulesets
+	f.Only = []string{r.Ruleset} // example snippets often omit integration markers
+	if r.WhenDisabled != "" {
+		f.Disable = []string{r.WhenDisabled} // the state the rule is for
+	}
 	res, err := Check(w, &c, f)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return res.Findings, nil
+	return res.Findings, []byte(file), nil
 }

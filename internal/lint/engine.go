@@ -48,6 +48,9 @@ func Run(set *Set, m *Model, opt Options) []Finding {
 		}
 	}
 	active := func(r *Rule) bool {
+		if r.WhenDisabled != "" {
+			return off[r.WhenDisabled] && !off[r.ID] && (len(only) == 0 || only[r.Ruleset])
+		}
 		if off[r.ID] || off[r.Ruleset] {
 			return false
 		}
@@ -113,17 +116,17 @@ func Run(set *Set, m *Model, opt Options) []Finding {
 		}
 		switch r.Scope {
 		case ScopeWorkspace:
-			vars := map[string]any{"workspace": m.Workspace, "config": m.Config, "stack": map[string]any{}, "service": map[string]any{}}
+			vars := map[string]any{"workspace": m.Workspace, "config": m.Config, "vars": m.Vars, "stack": map[string]any{}, "service": map[string]any{}}
 			evalRule(r, vars, func(f Finding) { emit(r, "*", "", f) }, func(err error) { crashed(r, "*", "", err) }, nil)
 		case ScopeStack:
 			for _, st := range m.Stacks {
-				vars := map[string]any{"workspace": m.Workspace, "config": m.Config, "stack": st.Value, "service": map[string]any{}}
+				vars := map[string]any{"workspace": m.Workspace, "config": m.Config, "vars": m.Vars, "stack": st.Value, "service": map[string]any{}}
 				evalRule(r, vars, func(f Finding) { emit(r, st.Stack.Name, "", f) }, func(err error) { crashed(r, st.Stack.Name, "", err) }, nil)
 			}
 		default:
 			for _, st := range m.Stacks {
 				for _, sv := range st.Services {
-					vars := map[string]any{"workspace": m.Workspace, "config": m.Config, "stack": st.Value, "service": sv.Value}
+					vars := map[string]any{"workspace": m.Workspace, "config": m.Config, "vars": m.Vars, "stack": st.Value, "service": sv.Value}
 					evalRule(r, vars,
 						func(f Finding) { emit(r, st.Stack.Name, sv.Name, f) },
 						func(err error) { crashed(r, st.Stack.Name, sv.Name, err) },
@@ -173,6 +176,9 @@ func evalRule(r *Rule, vars map[string]any, emit func(Finding), crash func(error
 			return
 		}
 		f := Finding{Message: fmt.Sprint(msg.Value())}
+		if len(r.Fix) > 0 {
+			f.Fix = &Fixable{Rule: r, Vars: v}
+		}
 		if r.at != nil && pos != nil {
 			if at, _, err := r.at.Eval(v); err == nil {
 				f.Pos = pos(toStrings(at))
@@ -238,7 +244,8 @@ func servicePos(st *workspace.Stack, svc string, path []string) workspace.Pos {
 }
 
 // engineIDs are findings the engine emits itself; none can be ignored.
-var engineIDs = []string{"x-stacks/unknown-key", "compose/host-version", "lint/rule-crashed", "lint/require-unmet", "lint/ignored", "lint/ignore-unknown"}
+var engineIDs = []string{"x-stacks/unknown-key", "compose/host-version", "lint/rule-crashed", "lint/require-unmet", "lint/ignored", "lint/ignore-unknown",
+	"x-stacks/depends-unknown", "x-stacks/depends-self", "x-stacks/depends-cycle", "x-stacks/depends-disabled"}
 
 // applyIgnores drops findings named in x-stacks.lint.ignore (service or stack level)
 // and reports each suppression as INFO lint/ignored. Unknown IDs get WARN

@@ -1,0 +1,24 @@
+# Leftovers from stacks 0.1, when tool settings lived in stacks.* labels. 0.2 reads
+# none of them: settings are x-stacks keys, so a leftover label silently does nothing.
+ruleset: legacy
+rules:
+  - id: legacy/stacks-label
+    level: warn
+    doc: stacks reads no labels. Settings live under x-stacks, where they're typed and validated.
+    check: service.spec.labels.filter(k, k.startsWith("stacks."))
+    message: >-
+      item + ' does nothing since 0.2; ' + (
+        item == 'stacks.auth.exempt' ? 'move it to x-stacks.auth.exempt' :
+        item == 'stacks.lint.ignore' ? 'move it to x-stacks.lint.ignore' :
+        item == 'stacks.disabled' ? 'use x-stacks.disabled (stacks disable)' :
+        'move the setting under x-stacks, or drop it')
+    at: '["labels", item]'
+    examples:
+      fires: |
+        image: nginx:1.27.0
+        labels:
+          stacks.auth.exempt: has its own login
+      passes: |
+        image: nginx:1.27.0
+        x-stacks:
+          auth: {exempt: has its own login}

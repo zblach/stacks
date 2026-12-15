@@ -64,8 +64,8 @@ every enabled stack; other commands ask, or take 'all'.`,
 		}
 	}
 	add("check", newLint(g), newStatus(g), newList(g), newRefs(g), newRules(g))
-	add("run", newCompose(g, "up"), newCompose(g, "down"), newCompose(g, "pull"), newUpdate(g), newPrune(g))
-	add("edit", newStyle(g), newFmt(g), newToggle(g, true), newToggle(g, false), newNew(g), newEdit(g), newSettle(g), newMigrateConfig(g))
+	add("run", newApply(g), newCompose(g, "up"), newCompose(g, "down"), newCompose(g, "pull"), newUpdate(g), newPrune(g))
+	add("edit", newStyle(g), newFmt(g), newToggle(g, true), newToggle(g, false), newNew(g), newEdit(g), newSettle(g), newMonitor(g), newMigrateConfig(g))
 	root.AddCommand(newDebug(g))
 	root.AddCommand(newConfig())
 	return root

@@ -1,15 +1,18 @@
 package commands
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/zblach/stacks/internal/deps"
 	"github.com/zblach/stacks/internal/facts"
 	"github.com/zblach/stacks/internal/ui"
+	"github.com/zblach/stacks/internal/workspace"
 )
 
 func newRefs(g *globals) *cobra.Command {
-	var dangling bool
+	var dangling, graph bool
 	cmd := &cobra.Command{
 		Use:   "refs [name]",
 		Short: "Show cross-stack references: who points at a name, and what it points at",
@@ -29,6 +32,9 @@ EXACT is "yes" when a label's grammar says it's a reference, "guess" for URL hos
 				return err
 			}
 			f := facts.Derive(w)
+			if graph {
+				return printGraph(cmd, w, f, args)
+			}
 			edges := facts.Edges(w, f)
 			names := facts.Names(w, f)
 			for k := range f.Middlewares {
@@ -67,6 +73,7 @@ EXACT is "yes" when a label's grammar says it's a reference, "guess" for URL hos
 		},
 	}
 	cmd.Flags().BoolVar(&dangling, "dangling", false, "only references whose target doesn't exist; exit 1 if any")
+	cmd.Flags().BoolVar(&graph, "graph", false, "the stack dependency graph apply orders by: each edge, why, and the order")
 	return cmd
 }
 
@@ -91,4 +98,49 @@ func touches(e facts.Edge, want string) bool {
 	to := strings.ToLower(e.To)
 	toName, _, _ := strings.Cut(to, "@")
 	return from == want || stack == want || to == want || toName == want
+}
+
+// printGraph shows stack-to-stack edges (inferred or declared, and the reference
+// behind each) and the order apply brings enabled stacks up in.
+func printGraph(cmd *cobra.Command, w *workspace.Workspace, f *facts.Facts, args []string) error {
+	g, _ := deps.Build(w, f)
+	want := ""
+	if len(args) == 1 {
+		want = strings.ToLower(args[0])
+	}
+	var rows [][]string
+	for _, e := range g.Edges {
+		if want != "" && e.From != want && e.To != want {
+			continue
+		}
+		src, req := "inferred", "required"
+		if e.Declared {
+			src = "declared"
+		}
+		if !e.Required {
+			req = "optional"
+		}
+		why := strings.Join(e.Because, "; ")
+		if why == "" {
+			why = "-"
+		}
+		rows = append(rows, []string{e.From, e.To, e.Condition, req, src, why})
+	}
+	out := cmd.OutOrStdout()
+	if len(rows) > 0 {
+		ui.Table(out, []string{"STACK", "NEEDS", "CONDITION", "REQUIRED", "EDGE", "BECAUSE"}, rows)
+	}
+	var enabled []string
+	for _, st := range w.Stacks {
+		if st.Enabled() && st.File != "" {
+			enabled = append(enabled, st.Name)
+		}
+	}
+	order, cycle := g.Order(enabled)
+	if cycle != nil {
+		fmt.Fprintln(out, "cycle: "+strings.Join(cycle, " -> "))
+		return exitError{1}
+	}
+	fmt.Fprintln(out, "order: "+strings.Join(order, ", "))
+	return nil
 }

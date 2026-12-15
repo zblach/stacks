@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"cel.dev/cel-go/cel"
+	"github.com/zblach/stacks/internal/fixes"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -41,10 +42,19 @@ type Rule struct {
 	Message   string   `yaml:"message"`
 	// At optionally points a finding at a key: a list of strings under the service
 	// (["labels", "<label key>"], ["environment", KEY], ["ports"]). Sees item.
-	At       string `yaml:"at"`
-	Examples struct {
+	At string `yaml:"at"`
+	// Fix lists the actions that resolve a finding (service scope only). They see
+	// the same bindings as check and message, item included, plus vars.
+	Fix []*fixes.Action `yaml:"fix"`
+	// WhenDisabled makes the rule run only while the named ruleset is disabled in
+	// config: for leftovers of an integration that has been turned off.
+	WhenDisabled string `yaml:"when_disabled"`
+	Examples     struct {
 		Fires  string `yaml:"fires"`
 		Passes string `yaml:"passes"`
+		// Fixed is the fires example after the rule's fix: stacks rules test applies
+		// the fix, compares, and checks that a second pass changes nothing.
+		Fixed string `yaml:"fixed"`
 	} `yaml:"examples"`
 
 	Ruleset string `yaml:"-"`
@@ -205,6 +215,17 @@ func (r *Rule) compile(env *cel.Env) error {
 	if r.At != "" {
 		if r.at, err = program(env, r.At); err != nil {
 			return fmt.Errorf("at: %w", err)
+		}
+	}
+	if len(r.Fix) > 0 && r.Scope != ScopeService {
+		return fmt.Errorf("fix: only service-scope rules can carry a fix")
+	}
+	for i, a := range r.Fix {
+		if a == nil {
+			return fmt.Errorf("fix[%d]: empty action", i)
+		}
+		if err := a.Compile(env); err != nil {
+			return fmt.Errorf("fix[%d]: %w", i, err)
 		}
 	}
 	return nil

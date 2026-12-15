@@ -33,6 +33,9 @@ func Check(w *workspace.Workspace, cfg *config.Config, opt Options) (*Result, er
 	hp := facts.LoadHomepageConfig(cfg.Homepage.Config)
 	m := BuildModel(w, f, cfg, hp)
 	all := Run(set, m, opt)
+	if !off(opt, "x-stacks") {
+		all = append(all, depFindings(w, f)...)
+	}
 	for _, st := range w.Stacks {
 		all = append(all, st.Diagnostics...)
 	}
@@ -143,4 +146,13 @@ func For(fs []Finding, stack, service string) []Finding {
 		out = append(out, f)
 	}
 	return out
+}
+
+func off(opt Options, id string) bool {
+	for _, d := range opt.Disable {
+		if d == id {
+			return true
+		}
+	}
+	return false
 }

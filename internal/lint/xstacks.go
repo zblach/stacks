@@ -9,7 +9,7 @@ import (
 
 // Core x-stacks keys, owned by stacks itself rather than a ruleset.
 var (
-	coreStackKeys   = map[string]bool{"disabled": true, "lint": true}
+	coreStackKeys   = map[string]bool{"disabled": true, "lint": true, "depends_on": true}
 	coreServiceKeys = map[string]bool{"lint": true, "update": true}
 )
 

@@ -52,6 +52,9 @@ updates:
   wud:
     url: https://wud.example.com
     auth_header_file: ~/.config/stacks/wud-auth
+monitor:                         # omit: on when a Gatus service runs in the workspace
+  writer: gatus                  # or none
+  alerts: [ntfy]                 # attached to every endpoint, with a logs link
 lint:
   rules_dirs: [~/.config/stacks/rules]
   disable: [security/image-floating]
@@ -64,6 +67,8 @@ Rules for optional integrations activate when selected or detected:
 - Traefik: `traefik.enabled: true`, or detected labels/settings. `false` disables its rules.
 - WUD: `updates.source: wud` or `wud.*` labels.
 - Homepage: Homepage config or `homepage.*` labels.
+- Monitor: `monitor.writer`, or a Gatus service in the workspace (see [Monitoring](#monitoring)).
+- Dozzle: a Dozzle service, or `monitor.logs.labels: true`.
 
 Compose, security, socket-access, and published-port rules always run unless disabled explicitly with `lint.disable`. Ports are checked independently of Traefik; declare intentional published ports with a reason under `x-stacks.ports`.
 
@@ -83,6 +88,7 @@ Coming from 0.1? `stacks migrate-config` prints a config from the old environmen
 | `stacks new <name>` | Create a stack from an edited sample and apply house conventions. |
 | `stacks settle [--fix] [stack...]` | Format, lint, and reconcile the declared enabled state with running containers. |
 | `stacks fmt [--check]` / `stacks style` | Normalize labels or inspect the inferred house style. |
+| `stacks monitor [--check\|--list\|--stdout]` | Write the uptime monitor's endpoints (Gatus) from routers and services; settle runs it too. |
 | `stacks disable` / `stacks enable` | Set or clear `x-stacks.disabled`; neither starts nor stops containers by itself. |
 | `stacks rules` | `list`, `show <id>`, and `test` inspect and exercise rules. |
 | `stacks config` | `prompt`, `schema`, and `validate FILE` help create and check config. |
@@ -91,7 +97,7 @@ Name stacks explicitly in scripts, or pass `--yes` to answer prompts automatical
 
 ## Rules
 
-Built-in rules cover Compose validity, security, socket access, published ports, Traefik, WUD, and Homepage. `stacks rules list` shows each rule's ID, level, scope, and ruleset. Optional integrations stay dormant until selected or detected.
+Built-in rules cover Compose validity, security, socket access, published ports, Traefik, WUD, Homepage, monitoring, Dozzle links, and leftover 0.1 `stacks.*` labels. `stacks rules list` shows each rule's ID, level, scope, and ruleset. Optional integrations stay dormant until selected or detected.
 
 Add `*.yaml` files to `lint.rules_dirs` to add rules. A matching rule ID replaces its built-in counterpart.
 
@@ -126,6 +132,31 @@ services:
 ```
 
 Disabling a stack excludes it from default targets. A published port needs a reason even when you use a proxy; port policy is independent of Traefik.
+
+## Monitoring
+
+No compose file carries monitor labels. `stacks monitor` derives one endpoint per routed service from facts stacks already has and writes them to a single generated file:
+
+- **URL:** the internal one, `http://<container_name>:<loadbalancer port><path>`, so probes skip the auth gate. The path is `x-stacks.monitor.path`, else the URL path of the service's HTTP healthcheck (curl, wget or Python's `http.client`), else `/`.
+- **Grouping:** by stack. Disabled stacks get no endpoints.
+- **Where:** Gatus merges every YAML file in a `GATUS_CONFIG_PATH` directory, so stacks writes `stacks.yaml` beside your hand-written `config.yaml` (storage, ui, alerting), found through the Gatus service's bind mount. Set `monitor.output` to override.
+- **Logs:** with Dozzle in the workspace, each endpoint's alerts carry `https://<dozzle>/show?name=<container>`, the file adds a Logs header button, and `settle --fix` writes `dev.dozzle.url` on routed services so Dozzle links back to the app. Gatus has no per-endpoint link field, so alerts are where the link lands.
+
+`settle` regenerates the file after every edit, and `monitor/stale` catches the rest. Override or opt out per service:
+
+```yaml
+services:
+  qbittorrent:
+    x-stacks:
+      monitor:
+        path: /api/v2/app/version   # name, group, port, url, interval, conditions too
+        tcp: [6881]                 # also probe these container ports by connect
+  postgres:
+    x-stacks:
+      monitor: {skip: internal to book_orbit, healthcheck covers it}
+```
+
+The `monitor` rules: `monitor/stale` and `monitor/setup` (errors), `monitor/unreachable` (the monitor shares no network with a probed service), `monitor/uncovered` (a router or declared port with no probe and no skip reason), and `monitor/healthcheck-missing` (say why with `x-stacks.monitor.healthcheck: <reason>` when the image provides one).
 
 ## House style
 

@@ -211,3 +211,31 @@ func keysOf(m map[string]string) []string {
 	}
 	return ks
 }
+
+// Options.Labels sets derived labels on services that are already routed, notes
+// each change, and changes nothing the second time.
+func TestApplyDerivedLabels(t *testing.T) {
+	o := fix.Options{Stack: "swingmx", Labels: func(cur map[string]string) map[string]string {
+		if cur["traefik.enable"] == "true" {
+			return map[string]string{"dev.dozzle.url": "https://swingmx.bwalrus.enyo.bysh.me"}
+		}
+		return nil
+	}}
+	r, err := fix.Apply([]byte(house), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(r.Data), "dev.dozzle.url: https://swingmx.bwalrus.enyo.bysh.me") {
+		t.Fatalf("label not set:\n%s", r.Data)
+	}
+	if !strings.Contains(strings.Join(r.Notes, "\n"), "dev.dozzle.url=") {
+		t.Errorf("no note: %v", r.Notes)
+	}
+	again, err := fix.Apply(r.Data, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(again.Data) != string(r.Data) {
+		t.Errorf("second run changed the file")
+	}
+}

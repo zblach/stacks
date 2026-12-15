@@ -66,3 +66,24 @@ rules:
       && !re(service.spec.labels["wud.tag.include"], "^\\^.*\\$$")
     message: "'/' + service.spec.labels['wud.tag.include'] + '/ should be anchored ^...$'"
     at: '["labels", "wud.tag.include"]'
+
+  - id: wud/orphan-labels
+    level: warn
+    when_disabled: wud
+    doc: >-
+      With the wud ruleset disabled (WUD retired), wud.* labels do nothing. lint --fix
+      or settle --fix removes them.
+    check: service.spec.labels.filter(k, k.startsWith("wud."))
+    message: "item + ' does nothing: the wud ruleset is disabled'"
+    at: '["labels", item]'
+    fix:
+      - label.rm: "wud.*"
+    examples:
+      fires: |
+        image: nginx:1.27.0
+        labels:
+          wud.watch: "true"
+      passes: |
+        image: nginx:1.27.0
+      fixed: |
+        image: nginx:1.27.0

@@ -51,6 +51,7 @@ case "$1" in
 EOF
   ;;
   config) echo "app deadbeef" ;;
+  ls) [ -n "$FAKE_COMPOSE_LS" ] && echo "$FAKE_COMPOSE_LS" ;;
   version) [ -n "$FAKE_COMPOSE_VERSION" ] && echo "$FAKE_COMPOSE_VERSION" ;;
 esac
 `

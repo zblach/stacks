@@ -8,6 +8,7 @@ import (
 
 	"github.com/zblach/stacks/internal/config"
 	"github.com/zblach/stacks/internal/facts"
+	"github.com/zblach/stacks/internal/monitor"
 	"github.com/zblach/stacks/internal/workspace"
 	"go.yaml.in/yaml/v3"
 )
@@ -27,10 +28,14 @@ import (
 //	service.tile      {present, group, name, server, container, href, site_monitor, ...}
 //	stack.name, stack.services (names), stack.x
 //	workspace.middlewares, workspace.homepage, workspace.services
+//	service.monitor   {probed, urls, skip, uncovered, reachable, dozzle_url,
+//	                  healthcheck: {present, reason, http_path}}
+//	workspace.monitor {enabled, writer, output, stale, problems, target, target_networks, logs_url, probes}
 //	config.require    [{name, kind}]
 
 // Model is the evaluated input for one workspace.
 type Model struct {
+	Vars         map[string]string // config vars, for fix templates and rules
 	Workspace    map[string]any
 	Config       map[string]any
 	Stacks       []*StackModel
@@ -58,6 +63,7 @@ func BuildModel(w *workspace.Workspace, f *facts.Facts, cfg *config.Config, hp *
 	req := cfg.Requirements()
 	m := &Model{
 		Config:       map[string]any{"require": reqList(req)},
+		Vars:         vars(cfg),
 		Integrations: detectedIntegrations(w, f, cfg, hp),
 	}
 
@@ -201,7 +207,44 @@ func BuildModel(w *workspace.Workspace, f *facts.Facts, cfg *config.Config, hp *
 			sv.Value["rule_keys"] = norm
 		}
 	}
+	addMonitor(m, monitor.Build(w, f, cfg))
 	return m
+}
+
+// addMonitor exposes the monitor plan: workspace.monitor and service.monitor.
+func addMonitor(m *Model, p *monitor.Plan) {
+	stale, err := p.Stale()
+	if err != nil {
+		stale = "unreadable (" + err.Error() + ")"
+	}
+	target, nets := "", []any{}
+	if p.Target != nil {
+		target, nets = p.Target.Stack+"/"+p.Target.Service, strList(p.Target.Networks)
+	}
+	m.Workspace["monitor"] = map[string]any{
+		"enabled": p.Enabled, "writer": p.Writer, "output": p.Output, "stale": stale,
+		"problems": strList(p.Problems), "target": target, "target_networks": nets,
+		"logs_url": p.LogsURL, "probes": int64(len(p.Probes)),
+	}
+	m.Integrations["monitor"] = p.Enabled
+	m.Integrations["dozzle"] = p.Dozzle
+	for _, st := range m.Stacks {
+		for _, sv := range st.Services {
+			ss := p.Services[st.Stack.Name+"/"+sv.Name]
+			if ss == nil {
+				ss = &monitor.ServiceStatus{Reachable: true, Healthcheck: true}
+			}
+			var urls []string
+			for _, pr := range ss.Probes {
+				urls = append(urls, pr.URL)
+			}
+			sv.Value["monitor"] = map[string]any{
+				"probed": len(ss.Probes) > 0, "urls": strList(urls), "skip": ss.Skip, "uncovered": ss.Uncovered,
+				"reachable": ss.Reachable, "dozzle_url": ss.DozzleURL,
+				"healthcheck": map[string]any{"present": ss.Healthcheck, "reason": ss.HealthcheckReason, "http_path": ss.HealthcheckPath},
+			}
+		}
+	}
 }
 
 // index maps a claimed name to every claimant, in order.
@@ -484,10 +527,13 @@ func traefikModel(f *facts.Facts, fs *facts.Service, req []config.Requirement, s
 				kinds = append(kinds, mw.Kind)
 			}
 		}
-		var missing []string
+		var missing, add []string
 		for _, q := range req {
 			if !satisfies(q, exp, kinds) {
 				missing = append(missing, q.String())
+				if ref := requirementRef(f, q); ref != "" {
+					add = append(add, ref)
+				}
 			}
 		}
 		ra := ss.Routers[r.Name]
@@ -496,8 +542,9 @@ func traefikModel(f *facts.Facts, fs *facts.Service, req []config.Requirement, s
 			"middlewares": refList(r.Middlewares), "expanded": refList(exp), "kinds": strList(kinds),
 			"service": r.Service, "service_inferred": r.ServiceInferred,
 			"missing": strList(missing), "satisfied": len(missing) == 0,
-			"auth":      map[string]any{"exempt": ra.Exempt, "native": ra.Native},
-			"pos_label": "traefik.http.routers." + r.Name + ".rule",
+			"missing_refs": strList(add), // what a fix adds: names, and kinds that only one middleware has
+			"auth":         map[string]any{"exempt": ra.Exempt, "native": ra.Native},
+			"pos_label":    "traefik.http.routers." + r.Name + ".rule",
 		})
 	}
 	var svcs []any
@@ -563,4 +610,23 @@ func tileModel(fs *facts.Service) map[string]any {
 	out["group"], out["name"], out["icon"], out["description"] = t.Group, t.Name, t.Icon, t.Description
 	out["href"], out["site_monitor"], out["server"], out["container"] = t.Href, t.SiteMonitor, t.Server, t.Container
 	return out
+}
+
+// requirementRef is the middleware reference that satisfies q: its name, or for a
+// kind, the one middleware of that kind ("" when none or several could).
+func requirementRef(f *facts.Facts, q config.Requirement) string {
+	if q.Name != "" {
+		return q.Name
+	}
+	found := ""
+	for ref, mw := range f.Middlewares {
+		if mw.Kind != q.Kind {
+			continue
+		}
+		if found != "" {
+			return ""
+		}
+		found = ref
+	}
+	return found
 }

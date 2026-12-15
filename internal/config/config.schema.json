@@ -5,6 +5,10 @@
   "additionalProperties": false,
   "properties": {
     "root": { "type": "string", "description": "Directory containing one Compose stack per subdirectory." },
+    "vars": {
+      "type": "object", "description": "Values fix templates read as {vars.<name>}: the host's fqdn, a hostname prefix.",
+      "additionalProperties": { "type": "string" }
+    },
     "compose": {
       "type": "object", "additionalProperties": false,
       "properties": { "command": { "type": "array", "items": { "type": "string" }, "minItems": 1 } }
@@ -50,6 +54,24 @@
         "host": { "type": "string", "description": "Host pattern; {name} is replaced by the stack name." },
         "router_name": { "type": "string", "description": "Router name pattern; {name} is replaced by the stack name." },
         "middlewares": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "monitor": {
+      "type": "object", "additionalProperties": false,
+      "description": "Generate uptime-monitor config (Gatus endpoints) from routers and services.",
+      "properties": {
+        "writer": { "enum": ["gatus", "none"], "description": "Output format; omitted: gatus when a Gatus service is found." },
+        "output": { "type": "string", "description": "Generated file, relative to root. Omitted: inferred from the monitor's config mount." },
+        "interval": { "type": "string" },
+        "conditions": { "type": "array", "items": { "type": "string" } },
+        "alerts": { "type": "array", "items": { "type": "string" }, "description": "Alert types attached to every endpoint; each carries the logs link." },
+        "logs": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "url": { "type": "string", "description": "Logs link with {container}; omitted: inferred from Dozzle." },
+            "labels": { "type": "boolean", "description": "Write dev.dozzle.url labels during fix." }
+          }
+        }
       }
     },
     "lint": {

@@ -27,7 +27,10 @@ func (r Requirement) String() string {
 
 // Config is the whole file.
 type Config struct {
-	Root    string `yaml:"root"`
+	Root string `yaml:"root"`
+	// Vars are values fix templates (and rules) read as vars.<name>: the host's
+	// fqdn, a hostname prefix, anything a {template} needs that no stack holds.
+	Vars    map[string]string `yaml:"vars"`
 	Compose struct {
 		Command []string `yaml:"command"`
 	} `yaml:"compose"`
@@ -51,6 +54,9 @@ type Config struct {
 			PinMajor       *bool  `yaml:"pin_major"`
 		} `yaml:"wud"`
 	} `yaml:"updates"`
+	// Monitor generates uptime-monitor config from the workspace's facts. Off unless
+	// a writer is configured or a known monitor (Gatus) runs in the workspace.
+	Monitor Monitor `yaml:"monitor"`
 	// Style overrides what stacks learns from the existing stacks when it fixes a
 	// new one up to house style. Empty fields are learned.
 	Style struct {
@@ -68,6 +74,27 @@ type Config struct {
 
 	// File is where this config came from; empty when none was found.
 	File string `yaml:"-"`
+}
+
+// Monitor is the monitor section.
+type Monitor struct {
+	// Writer picks the output format: gatus, or none to switch the feature off.
+	// Empty: gatus when a Gatus service is found in the workspace.
+	Writer string `yaml:"writer"`
+	// Output is the generated file, relative to root. Empty: inferred from the
+	// monitor's own config mount (Gatus: <GATUS_CONFIG_PATH dir>/stacks.yaml).
+	Output     string   `yaml:"output"`
+	Interval   string   `yaml:"interval"`   // per endpoint; empty: the monitor's default
+	Conditions []string `yaml:"conditions"` // HTTP endpoints; default [STATUS] < 400
+	Alerts     []string `yaml:"alerts"`     // alert types on every endpoint (gatus: ntfy, discord, ...)
+	Logs       struct {
+		// URL links an endpoint to its container's logs; {container} is replaced.
+		// Empty: inferred from a Dozzle router, https://<host>/show?name={container}.
+		URL string `yaml:"url"`
+		// Labels writes dev.dozzle.url on routed services during fix, so Dozzle
+		// links back to the app. Nil: on when Dozzle runs in the workspace.
+		Labels *bool `yaml:"labels"`
+	} `yaml:"logs"`
 }
 
 // Dir is ~/.config/stacks, or $XDG_CONFIG_HOME/stacks.
@@ -117,6 +144,11 @@ func Load(file string) (*Config, error) {
 	c.applyDefaults()
 	if c.Updates.Source != "registry" && c.Updates.Source != "wud" {
 		return nil, fmt.Errorf("%s: updates.source: want registry or wud, got %q", file, c.Updates.Source)
+	}
+	switch c.Monitor.Writer {
+	case "", "gatus", "none":
+	default:
+		return nil, fmt.Errorf("%s: monitor.writer: want gatus or none, got %q", file, c.Monitor.Writer)
 	}
 	for _, r := range c.Requirements() {
 		if (r.Name == "") == (r.Kind == "") {

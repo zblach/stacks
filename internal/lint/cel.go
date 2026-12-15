@@ -24,6 +24,7 @@ func newEnv() (*cel.Env, error) {
 		cel.Variable("workspace", cel.DynType),
 		cel.Variable("config", cel.DynType),
 		cel.Variable("item", cel.DynType),
+		cel.Variable("vars", cel.MapType(cel.StringType, cel.StringType)),
 		ext.Strings(),
 		ext.Bindings(),
 		ext.Lists(),

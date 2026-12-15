@@ -1,0 +1,126 @@
+package yamledit
+
+import (
+	"strings"
+	"testing"
+)
+
+const mapStyle = `services:
+  app:
+    image: nginx:1.27.0
+    # the tile
+    labels:
+      # dashboard tile
+      homepage.group: Apps
+      homepage.name: App # shown name
+      traefik.enable: "true"
+      # routed
+      traefik.http.routers.app.middlewares: tinyauth@docker
+  db:
+    image: postgres:17
+`
+
+const listStyle = `services:
+  app:
+    image: nginx:1.27.0
+    labels:
+      - homepage.group=Apps
+      - "traefik.enable=true"
+      - traefik.http.routers.app.middlewares=tinyauth@docker
+`
+
+func TestRemoveLabelsKeepsOtherComments(t *testing.T) {
+	out, removed, err := RemoveLabels([]byte(mapStyle), "app", func(k string) bool { return strings.HasPrefix(k, "homepage.") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(removed) != 2 {
+		t.Fatalf("removed %v", removed)
+	}
+	want := `services:
+  app:
+    image: nginx:1.27.0
+    # the tile
+    labels:
+      traefik.enable: "true"
+      # routed
+      traefik.http.routers.app.middlewares: tinyauth@docker
+  db:
+    image: postgres:17
+`
+	if string(out) != want {
+		t.Fatalf("got\n%s", out)
+	}
+}
+
+func TestRemoveAllDropsKey(t *testing.T) {
+	out, _, err := RemoveLabels([]byte(listStyle), "app", func(string) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "labels") {
+		t.Fatalf("labels key left:\n%s", out)
+	}
+}
+
+func TestSetLabelInPlaceAndSorted(t *testing.T) {
+	out, err := SetLabel([]byte(mapStyle), "app", "homepage.name", "App 2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "homepage.name: App 2 # shown name\n") {
+		t.Fatalf("in place:\n%s", out)
+	}
+	out, err = SetLabel(out, "app", "traefik.http.routers.app.rule", "Host(`a.example.com`)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "      # routed\n      traefik.http.routers.app.middlewares: tinyauth@docker\n      traefik.http.routers.app.rule: Host(`a.example.com`)\n  db:") {
+		t.Fatalf("sorted insert:\n%s", out)
+	}
+	again, _ := SetLabel(out, "app", "traefik.http.routers.app.rule", "Host(`a.example.com`)")
+	if string(again) != string(out) {
+		t.Fatal("not idempotent")
+	}
+}
+
+func TestSetLabelList(t *testing.T) {
+	out, err := SetLabel([]byte(listStyle), "app", "dev.dozzle.group", "apps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(strings.SplitN(string(out), "labels:\n", 2)[1], "      - dev.dozzle.group=apps\n      - homepage.group=Apps\n") {
+		t.Fatalf("got\n%s", out)
+	}
+	out, err = SetLabel(out, "app", "traefik.enable", "false")
+	if err != nil || !strings.Contains(string(out), "- traefik.enable=false\n") {
+		t.Fatalf("got %v\n%s", err, out)
+	}
+}
+
+func TestSetLabelNoBlock(t *testing.T) {
+	out, err := SetLabel([]byte(mapStyle), "db", "wud.watch", "true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(string(out), "  db:\n    image: postgres:17\n    labels:\n      wud.watch: \"true\"\n") {
+		t.Fatalf("got\n%s", out)
+	}
+}
+
+func TestRenameLabel(t *testing.T) {
+	out, err := RenameLabel([]byte(mapStyle), "app", "traefik.http.routers.app.middlewares", "traefik.http.routers.web.middlewares")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "      # routed\n      traefik.http.routers.web.middlewares: tinyauth@docker\n") {
+		t.Fatalf("got\n%s", out)
+	}
+	if _, err := RenameLabel([]byte(mapStyle), "app", "homepage.group", "homepage.name"); err == nil {
+		t.Fatal("want conflict")
+	}
+	out, err = RenameLabel([]byte(listStyle), "app", "homepage.group", "dev.dozzle.group")
+	if err != nil || !strings.Contains(string(out), "- dev.dozzle.group=Apps\n") {
+		t.Fatalf("list: %v\n%s", err, out)
+	}
+}

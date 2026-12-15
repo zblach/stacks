@@ -3,8 +3,13 @@ package commands
 import (
 	"fmt"
 	"os"
+	"sort"
+	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/zblach/stacks/internal/deps"
+	"github.com/zblach/stacks/internal/facts"
+	"github.com/zblach/stacks/internal/ui"
 	"github.com/zblach/stacks/internal/workspace"
 	"github.com/zblach/stacks/internal/yamledit"
 )
@@ -17,20 +22,28 @@ func newToggle(g *globals, on bool) *cobra.Command {
 	if on {
 		verb, follow = "disable", "down"
 	}
-	var act bool
-	var noAct bool
+	var act, noAct, cascade bool
 	cmd := &cobra.Command{
 		Use:   verb + " <stack>...",
 		Short: map[bool]string{true: "Set x-stacks.disabled: 'all', lint and the picker skip it", false: "Clear x-stacks.disabled"}[on],
 		Long: fmt.Sprintf(`%s edits only the compose file: x-stacks.disabled, keeping the rest of the
 file byte for byte. Afterwards it offers to %s the stack so what runs matches the
-file; --%s does that without asking, --no-%s never does.`, verb, follow, follow, follow),
+file; --%s does that without asking, --no-%s never does.
+
+disable refuses a stack other enabled stacks need (an edge that's required: a
+middleware they use, or x-stacks.depends_on); --cascade disables those too, after
+showing the whole set. enable doesn't pull in what a stack needs; lint says so.`, verb, follow, follow, follow),
 		Args:              cobra.MinimumNArgs(1),
 		ValidArgsFunction: g.completeStacks(func(s *workspace.Stack) bool { return s.Enabled() == on }, false, false),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			w, err := g.load(cmd.Context())
 			if err != nil {
 				return err
+			}
+			if on {
+				if args, err = g.cascade(cmd, w, args, cascade); err != nil {
+					return err
+				}
 			}
 			var rs results
 			for _, name := range args {
@@ -71,7 +84,54 @@ file; --%s does that without asking, --no-%s never does.`, verb, follow, follow,
 	cmd.Flags().BoolVar(&act, follow, false, follow+" the stack afterwards without asking")
 	cmd.Flags().BoolVar(&noAct, "no-"+follow, false, "never "+follow+" the stack; just edit the file")
 	cmd.MarkFlagsMutuallyExclusive(follow, "no-"+follow)
+	if on {
+		cmd.Flags().BoolVar(&cascade, "cascade", false, "also disable the enabled stacks that need these")
+	}
 	return cmd
+}
+
+// cascade checks a disable against the dependency graph: enabled stacks that need
+// one of names through a required edge either join the set (--cascade, confirmed)
+// or stop it. It returns the stacks to disable, dependents first.
+func (g *globals) cascade(cmd *cobra.Command, w *workspace.Workspace, names []string, ok bool) ([]string, error) {
+	gr, _ := deps.Build(w, facts.Derive(w))
+	going := map[string]bool{}
+	for _, n := range names {
+		going[n] = true
+	}
+	var extra []string
+	why := map[string]string{}
+	for _, n := range names {
+		for _, d := range gr.Dependents(n) {
+			if st := w.Get(d); st != nil && st.Enabled() && !going[d] {
+				going[d] = true
+				extra = append(extra, d)
+				why[d] = n
+			}
+		}
+	}
+	if len(extra) == 0 {
+		return names, nil
+	}
+	sort.Strings(extra)
+	var lines []string
+	for _, d := range extra {
+		lines = append(lines, "  "+d+" needs "+why[d])
+	}
+	if !ok {
+		return nil, fmt.Errorf("other stacks need this:\n%s\ndisable them too with --cascade, or mark their edge required: false", strings.Join(lines, "\n"))
+	}
+	fmt.Fprintf(stderr(cmd), "also disabling:\n%s\n", strings.Join(lines, "\n"))
+	if !g.yes {
+		yes, err := ui.Confirm(fmt.Sprintf("Disable %d more stack(s)?", len(extra)))
+		if err != nil {
+			return nil, err
+		}
+		if !yes {
+			return nil, exitError{1}
+		}
+	}
+	return append(extra, names...), nil // dependents go down first
 }
 
 func toggle(st *workspace.Stack, on bool) error {
