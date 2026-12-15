@@ -269,3 +269,34 @@ func TestHTTPProbesNeedAConnection(t *testing.T) {
 		t.Errorf("already tested: %v", got)
 	}
 }
+
+func TestDockerHealthThroughTheMonitorsProxy(t *testing.T) {
+	root := fixture(t)
+	write(t, filepath.Join(root, "gatus", "compose.yaml"), strings.Replace(gatusStack, "    networks: [edge]\n",
+		"    networks: [edge, socket]\n  docker:\n    container_name: gatus-socket-proxy\n    image: tecnativa/docker-socket-proxy:3.4\n    networks: [socket]\n", 1)+
+		"  socket:\n    internal: true\n")
+	write(t, filepath.Join(root, "books", "compose.yaml"), "name: books\nservices:\n  postgres:\n    container_name: books-db\n    image: postgres:17\n    healthcheck:\n      test: [CMD, pg_isready]\n")
+	p := plan(t, root, nil)
+	if p.DockerURL != "http://gatus-socket-proxy:2375" {
+		t.Fatalf("docker url %q", p.DockerURL)
+	}
+	var db, web *Probe
+	for _, pr := range p.Probes {
+		switch pr.Container {
+		case "books-db":
+			db = pr
+		case "app-web":
+			web = pr
+		}
+	}
+	if db == nil || db.Kind != "docker" || !strings.Contains(db.URL, "/containers/json?all=true&filters=") ||
+		!strings.Contains(db.URL, "books-db") || db.Conditions[len(db.Conditions)-1] != "[BODY][0].Status == pat(*(healthy)*)" {
+		t.Fatalf("db probe: %+v", db)
+	}
+	if web == nil || web.Kind != "http" {
+		t.Fatalf("routed services keep their HTTP probe: %+v", web)
+	}
+	if ss := p.Services["books/postgres"]; !ss.Reachable || ss.Uncovered != "" {
+		t.Fatalf("docker-probed service status: %+v", ss)
+	}
+}

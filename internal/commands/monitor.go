@@ -29,7 +29,9 @@ lint --fix write them to one generated file beside the monitor's own config
 
 The path is x-stacks.monitor.path, else the path of the service's HTTP healthcheck,
 else /. x-stacks.monitor also takes name, group, port, url, interval, conditions,
-tcp and skip: <reason>. --stdout prints the generated file itself.`,
+tcp and skip: <reason>. A service with no HTTP or TCP probe is watched through
+a Docker socket proxy in the monitor's own stack, when there is one: running, and
+healthy when it declares a healthcheck. --stdout prints the generated file itself.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			w, err := g.load(cmd.Context())

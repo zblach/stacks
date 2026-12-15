@@ -26,7 +26,7 @@ type Probe struct {
 	Service    string   `json:"service"`
 	Name       string   `json:"name"`
 	Group      string   `json:"group"`
-	Kind       string   `json:"kind"` // http | tcp
+	Kind       string   `json:"kind"` // http | tcp | docker (http to a socket proxy)
 	URL        string   `json:"url"`
 	Interval   string   `json:"interval,omitempty"`
 	Conditions []string `json:"conditions"`
@@ -73,6 +73,11 @@ type Plan struct {
 	// Dozzle runs in the workspace (or logs labels are forced on); DozzleURL is
 	// filled for routed services when it does.
 	Dozzle bool
+	// DockerURL is a Docker socket proxy in the monitor's own stack, on a network
+	// the monitor joins: services with no HTTP or TCP probe are watched through
+	// Docker's view of them (running, and healthy when they declare a
+	// healthcheck). Empty when there is none.
+	DockerURL string
 
 	cfg config.Monitor
 }
@@ -125,6 +130,10 @@ func Build(w *workspace.Workspace, f *facts.Facts, cfg *config.Config) *Plan {
 		if p.Output == "" {
 			p.Problems = append(p.Problems, "no output file: set monitor.output, or mount the "+writer+" config directory")
 		}
+	}
+
+	if detected != nil {
+		p.DockerURL = dockerProxy(w, detected)
 	}
 
 	dozzleHost := dozzle(w, f)
@@ -209,6 +218,10 @@ func Build(w *workspace.Workspace, f *facts.Facts, cfg *config.Config) *Plan {
 					suffix = " tcp/" + tp
 				}
 				ss.Probes = append(ss.Probes, mk("tcp", "tcp://"+host+":"+tp, suffix, []string{"[CONNECTED] == true"}))
+			}
+			if len(ss.Probes) == 0 && ss.Uncovered == "" && p.DockerURL != "" {
+				ss.Probes = append(ss.Probes, mk("docker", dockerProbeURL(p.DockerURL, container), "", dockerConds(ss.Healthcheck)))
+				ss.Reachable = true // asked of Docker, not of the container
 			}
 			if len(ss.Probes) == 0 && ss.Uncovered == "" && fs != nil {
 				for _, pp := range fs.Ports {
@@ -458,4 +471,48 @@ func connected(conds []string) []string {
 		}
 	}
 	return append([]string{"[CONNECTED] == true"}, conds...)
+}
+
+var socketProxyImage = regexp.MustCompile(`(^|/)docker-socket-proxy(:|@|$)`)
+
+// dockerProxy finds a Docker socket proxy in the monitor's stack that shares a
+// network with it, and returns its API base URL.
+func dockerProxy(w *workspace.Workspace, t *Target) string {
+	st := w.Get(t.Stack)
+	if st == nil || st.Resolved == nil {
+		return ""
+	}
+	for _, name := range st.ServiceOrder {
+		sc, ok := st.Resolved.Services[name]
+		if !ok || name == t.Service || !socketProxyImage.MatchString(sc.Image) {
+			continue
+		}
+		if !shares(networksOf(st.Resolved, sc), t.Networks) {
+			continue
+		}
+		host := sc.ContainerName
+		if host == "" {
+			host = st.Resolved.Name + "-" + name + "-1"
+		}
+		return "http://" + host + ":2375"
+	}
+	return ""
+}
+
+// dockerProbeURL lists one container by exact name. The list, not inspect: it
+// carries State and Status ("Up 2 hours (healthy)") but no environment, so the
+// monitor never reads a container's secrets.
+func dockerProbeURL(base, container string) string {
+	f := `{"name":["^/?` + regexp.QuoteMeta(container) + `$"]}`
+	return base + "/containers/json?all=true&filters=" + url.QueryEscape(f)
+}
+
+// dockerConds: the container exists, runs, and (with a healthcheck) is healthy.
+// "(unhealthy)" doesn't match *(healthy)*, and "(health: starting)" doesn't either.
+func dockerConds(healthcheck bool) []string {
+	cs := []string{"[STATUS] == 200", "len([BODY]) == 1", "[BODY][0].State == running"}
+	if healthcheck {
+		cs = append(cs, "[BODY][0].Status == pat(*(healthy)*)")
+	}
+	return cs
 }
