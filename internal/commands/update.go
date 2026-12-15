@@ -164,7 +164,8 @@ images are left to 'stacks apply --pull'.`,
 }
 
 // updateTargets lists every service with an image in the target stacks, carrying
-// its tag filters. A service with wud.watch=false is skipped: it opted out.
+// its tag filters: x-stacks.update.tag/exclude, else wud.tag.include/exclude. A
+// service with x-stacks.update.skip or wud.watch=false is skipped: it opted out.
 func updateTargets(ts []target, f *facts.Facts) []updates.Target {
 	var out []updates.Target
 	for _, t := range ts {
@@ -181,8 +182,15 @@ func updateTargets(ts []target, f *facts.Facts) []updates.Target {
 				}
 				ut.Include, ut.Exclude, ut.Digest = s.Watch.TagInclude, s.Watch.TagExclude, s.Watch.Digest
 			}
-			if tag := st.ServiceSettings[svc].UpdateTag; tag != "" {
-				ut.Include = tag
+			ss := st.ServiceSettings[svc]
+			if ss.UpdateSkip != "" {
+				continue
+			}
+			if ss.UpdateTag != "" {
+				ut.Include = ss.UpdateTag
+			}
+			if ss.UpdateExcl != "" {
+				ut.Exclude = ss.UpdateExcl
 			}
 			out = append(out, ut)
 		}

@@ -121,9 +121,13 @@ services:
     ports: ["6881:6881/udp"]
     x-stacks:
       ports: {"6881": bittorrent peers}
+      update:
+        tag: ^5\.\d+\.\d+$$   # which tags `stacks update` may move to
+        exclude: -rc            # never these
+        # skip: <reason>        # leave this service alone
 ```
 
-Disabling a stack excludes it from default targets. A published port needs a reason even when you use a proxy; port policy is independent of Traefik.
+Disabling a stack excludes it from default targets. A published port needs a reason even when you use a proxy; port policy is independent of Traefik. Without `update.tag`, `stacks update` only moves to tags shaped like the current one (`1.27.0` to `d.d.d`, `v2.5.0-alpine` to `vd.d.d-alpine`). Retiring WUD: disable the `wud` ruleset and run `stacks lint --fix`, which moves any `wud.tag.*`/`wud.watch=false` policy into `x-stacks.update` and drops the `wud.*` labels.
 
 ## House style
 

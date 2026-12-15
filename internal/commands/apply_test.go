@@ -180,3 +180,58 @@ func TestApplyTakesOverRenamedProject(t *testing.T) {
 		t.Fatalf("want the old project down before up:\n%s", c)
 	}
 }
+
+func TestWudRetireMovesPolicy(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "app", "compose.yaml")
+	writeFile(t, file, `services:
+  web:
+    container_name: web
+    image: nginx:1.27.0
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    labels:
+      wud.tag.exclude: rc
+      wud.tag.include: ^1\.27\.\d+$$
+      wud.watch: "true"
+  db:
+    container_name: db
+    image: postgres:16.4
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    labels:
+      wud.tag.include: ^\d+\.\d+$$
+      wud.watch: "false"
+`)
+	cfg, _ := fakeCompose(t, root, "")
+	b, _ := os.ReadFile(cfg)
+	writeFile(t, cfg, string(b)+"lint:\n  disable: [wud]\n")
+	r := stacks(t, cfg, "--yes", "lint", "--fix", "--dirty", "app")
+	got, _ := os.ReadFile(file)
+	want := `services:
+  web:
+    container_name: web
+    image: nginx:1.27.0
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    x-stacks:
+      update:
+        exclude: rc
+        tag: ^1\.27\.\d+$$
+
+  db:
+    container_name: db
+    image: postgres:16.4
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    x-stacks:
+      update:
+        skip: opted out of update checks (was wud.watch=false)
+`
+	if string(got) != want {
+		t.Fatalf("%d %s%s\ngot:\n%s", r.code, r.out, r.err, got)
+	}
+	if r := stacks(t, cfg, "--yes", "lint", "--fix", "--dirty", "app"); !strings.Contains(r.out, "nothing to fix") {
+		t.Fatalf("second pass:\n%s%s", r.out, r.err)
+	}
+}

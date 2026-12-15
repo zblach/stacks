@@ -25,6 +25,7 @@ type Action struct {
 	LabelRename   *LabelRename `yaml:"label.rename"`
 	MiddlewareAdd *Middleware  `yaml:"traefik.middleware.add"`
 	MiddlewareRm  *Middleware  `yaml:"traefik.middleware.rm"`
+	XStacksSet    *XStacksSet  `yaml:"xstacks.set"`
 
 	kind string
 	t    map[string]*Template // compiled string fields
@@ -39,6 +40,15 @@ type LabelSet struct {
 	Value string `yaml:"value"`
 	Mode  string `yaml:"mode"`
 	Raw   bool   `yaml:"raw"`
+}
+
+// XStacksSet sets one key in the service's x-stacks block (a dotted path, such as
+// update.tag). An empty value is no change, so a template can decide to skip;
+// mode works as in label.set.
+type XStacksSet struct {
+	Key   string `yaml:"key"`
+	Value string `yaml:"value"`
+	Mode  string `yaml:"mode"`
 }
 
 // LabelRename moves labels matching From to To. {name} in From captures one dotted
@@ -97,6 +107,21 @@ func (a *Action) Compile(env *cel.Env) error {
 			}
 		}
 	}
+	if x := a.XStacksSet; x != nil {
+		n++
+		a.kind = "xstacks.set"
+		switch x.Mode {
+		case "", "force", "default":
+		default:
+			return fmt.Errorf("xstacks.set: mode must be force or default")
+		}
+		if x.Key == "" || strings.ContainsAny(x.Key, "{} ") {
+			return fmt.Errorf("xstacks.set: key must be a plain dotted path, like update.tag")
+		}
+		if err := tpl("value", x.Value, nil); err != nil {
+			return err
+		}
+	}
 	if r := a.LabelRename; r != nil {
 		n++
 		a.kind = "label.rename"
@@ -131,7 +156,7 @@ func (a *Action) Compile(env *cel.Env) error {
 		}
 	}
 	if n != 1 {
-		return fmt.Errorf("a fix action needs exactly one of label.rm, label.set, label.rename, traefik.middleware.add, traefik.middleware.rm")
+		return fmt.Errorf("a fix action needs exactly one of label.rm, label.set, label.rename, traefik.middleware.add, traefik.middleware.rm, xstacks.set")
 	}
 	return nil
 }
@@ -180,6 +205,27 @@ func (a *Action) Apply(data []byte, service string, vars map[string]any) ([]byte
 			return nil, nil, err
 		}
 		return out, []string{fmt.Sprintf("%s: %s=%s", service, key, value)}, nil
+
+	case "xstacks.set":
+		value, err := eval("value", nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		if value == "" {
+			return data, nil, nil
+		}
+		path := strings.Split(a.XStacksSet.Key, ".")
+		if cur, have := yamledit.ServiceXStacks(data, service, path); have && (cur == value || a.XStacksSet.Mode == "default") {
+			return data, nil, nil
+		}
+		out, err := yamledit.SetServiceXStacks(data, service, path, value)
+		if err != nil {
+			return nil, nil, err
+		}
+		if string(out) == string(data) {
+			return data, nil, nil
+		}
+		return out, []string{fmt.Sprintf("%s: x-stacks.%s=%s", service, a.XStacksSet.Key, value)}, nil
 
 	case "label.rename":
 		ls, err := yamledit.Labels(data, service)

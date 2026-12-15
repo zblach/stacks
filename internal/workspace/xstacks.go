@@ -43,10 +43,12 @@ type AuthSettings struct {
 // ServiceSettings is a service's x-stacks block.
 type ServiceSettings struct {
 	LintIgnore []string                `json:"lint_ignore,omitempty"`
-	Ports      map[string]string       `json:"ports,omitempty"`   // published port -> reason
-	Auth       AuthSettings            `json:"auth,omitzero"`     // shorthand for every router
-	Routers    map[string]AuthSettings `json:"routers,omitempty"` // router name -> auth
-	UpdateTag  string                  `json:"update_tag,omitempty"`
+	Ports      map[string]string       `json:"ports,omitempty"`          // published port -> reason
+	Auth       AuthSettings            `json:"auth,omitzero"`            // shorthand for every router
+	Routers    map[string]AuthSettings `json:"routers,omitempty"`        // router name -> auth
+	UpdateTag  string                  `json:"update_tag,omitempty"`     // tag include pattern
+	UpdateExcl string                  `json:"update_exclude,omitempty"` // tag exclude pattern
+	UpdateSkip string                  `json:"update_skip,omitempty"`    // reason stacks update leaves it alone
 	Monitor    MonitorSettings         `json:"monitor,omitzero"`
 	Raw        map[string]any          `json:"-"`
 }
@@ -281,7 +283,11 @@ func decodeService(stack, service string, src *Source, v any) (ServiceSettings, 
 		s.Monitor = d.monitor([]string{"monitor"}, v)
 	}
 	if u, ok := asMap(m["update"]); ok {
-		s.UpdateTag = d.str([]string{"update", "tag"}, u["tag"])
+		// Patterns are read from the source, where Compose wants $$ for a literal
+		// $; both spellings mean the same pattern.
+		s.UpdateTag = strings.ReplaceAll(d.str([]string{"update", "tag"}, u["tag"]), "$$", "$")
+		s.UpdateExcl = strings.ReplaceAll(d.str([]string{"update", "exclude"}, u["exclude"]), "$$", "$")
+		s.UpdateSkip = d.str([]string{"update", "skip"}, u["skip"])
 	}
 	return s, d.diags
 }

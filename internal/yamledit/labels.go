@@ -428,3 +428,92 @@ func SetVolumeName(data []byte, key, name string) ([]byte, error) {
 	ls = insertLines(ls, k.Line, strings.Repeat(" ", indent)+"name: "+Scalar(name)+"\n")
 	return []byte(strings.Join(ls, "")), nil
 }
+
+// ServiceXStacks returns a service's x-stacks value at path (update.tag), and
+// whether it is set.
+func ServiceXStacks(data []byte, service string, path []string) (string, bool) {
+	root, err := parse(data)
+	if err != nil {
+		return "", false
+	}
+	_, svcs := get(root, "services")
+	_, n := get(svcs, service)
+	_, n = get(n, "x-stacks")
+	for _, p := range path {
+		_, n = get(n, p)
+	}
+	if n == nil || n.Kind != yaml.ScalarNode {
+		return "", false
+	}
+	return n.Value, true
+}
+
+// SetServiceXStacks sets services.<service>.x-stacks.<path...> to a string,
+// creating the maps on the way: in place when the key exists, else right after the
+// deepest parent key that does (x-stacks itself goes at the end of the service).
+func SetServiceXStacks(data []byte, service string, path []string, value string) ([]byte, error) {
+	root, err := parse(data)
+	if err != nil {
+		return nil, err
+	}
+	_, svcs := get(root, "services")
+	_, sv := get(svcs, service)
+	if sv == nil || sv.Kind != yaml.MappingNode || len(sv.Content) == 0 {
+		return nil, fmt.Errorf("no service %s to set x-stacks on", service)
+	}
+	full := append([]string{"x-stacks"}, path...)
+	ls := lines(data)
+	parent, parentKey := sv, (*yaml.Node)(nil)
+	for i, p := range full {
+		k, v := get(parent, p)
+		if v == nil {
+			// Missing from here on: write full[i:] as nested block lines.
+			var indent, at int
+			switch {
+			case len(parent.Content) > 0:
+				indent = parent.Content[0].Column - 1
+				if parent == sv {
+					at = lastLine(sv) + 1 // x-stacks goes at the end of the service
+				} else {
+					at = parentKey.Line // first child, right after the parent's key line
+				}
+			default:
+				return nil, fmt.Errorf("%s: x-stacks.%s is empty; set it by hand", service, strings.Join(full[1:i], "."))
+			}
+			if parent.Style&yaml.FlowStyle != 0 {
+				return nil, fmt.Errorf("%s: x-stacks.%s is a flow map; set it by hand", service, strings.Join(full[1:i], "."))
+			}
+			var add []string
+			for j, q := range full[i:] {
+				pad := strings.Repeat(" ", indent+2*j)
+				if j == len(full[i:])-1 {
+					add = append(add, pad+Scalar(q)+": "+Scalar(value)+"\n")
+				} else {
+					add = append(add, pad+Scalar(q)+":\n")
+				}
+			}
+			ls = insertLines(ls, at, add...)
+			return []byte(strings.Join(ls, "")), nil
+		}
+		if i == len(full)-1 {
+			if v.Kind != yaml.ScalarNode {
+				return nil, fmt.Errorf("%s: x-stacks.%s is not a string", service, strings.Join(path, "."))
+			}
+			if v.Value == value {
+				return data, nil
+			}
+			if v.Line != k.Line || v.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
+				return nil, fmt.Errorf("%s: x-stacks.%s spans lines; set it by hand", service, strings.Join(path, "."))
+			}
+			l := ls[v.Line-1]
+			c := v.Column - 1
+			ls[v.Line-1] = l[:c] + Scalar(value) + l[scalarEnd(l, c):]
+			return []byte(strings.Join(ls, "")), nil
+		}
+		if v.Kind != yaml.MappingNode {
+			return nil, fmt.Errorf("%s: x-stacks.%s is not a map", service, strings.Join(full[1:i+1], "."))
+		}
+		parent, parentKey = v, k
+	}
+	return data, nil
+}

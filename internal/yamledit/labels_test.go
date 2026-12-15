@@ -142,3 +142,32 @@ func TestSetVolumeName(t *testing.T) {
 		t.Fatal("not idempotent")
 	}
 }
+
+func TestSetServiceXStacks(t *testing.T) {
+	in := "services:\n  app:\n    image: x:1\n    labels:\n      a: \"1\"\n  db:\n    image: y\n"
+	got, err := SetServiceXStacks([]byte(in), "app", []string{"update", "tag"}, `^1\.\d+$$`)
+	want := "services:\n  app:\n    image: x:1\n    labels:\n      a: \"1\"\n    x-stacks:\n      update:\n        tag: ^1\\.\\d+$$\n  db:\n    image: y\n"
+	if err != nil || string(got) != want {
+		t.Fatalf("new block: %v\n%s", err, got)
+	}
+	got2, err := SetServiceXStacks(got, "app", []string{"update", "exclude"}, "rc")
+	if err != nil || !strings.Contains(string(got2), "      update:\n        exclude: rc\n        tag: ") {
+		t.Fatalf("sibling: %v\n%s", err, got2)
+	}
+	got3, err := SetServiceXStacks(got2, "app", []string{"update", "tag"}, "^2$$")
+	if err != nil || !strings.Contains(string(got3), "        tag: ^2$$\n") {
+		t.Fatalf("in place: %v\n%s", err, got3)
+	}
+	if v, ok := ServiceXStacks(got3, "app", []string{"update", "exclude"}); !ok || v != "rc" {
+		t.Fatalf("read back: %q %v", v, ok)
+	}
+	same, _ := SetServiceXStacks(got3, "app", []string{"update", "tag"}, "^2$$")
+	if string(same) != string(got3) {
+		t.Fatal("second set changed the file")
+	}
+	in2 := "services:\n  app:\n    image: x:1\n    x-stacks:\n      ports:\n        \"80\": web\n"
+	got4, err := SetServiceXStacks([]byte(in2), "app", []string{"update", "tag"}, "^1$$")
+	if err != nil || string(got4) != "services:\n  app:\n    image: x:1\n    x-stacks:\n      update:\n        tag: ^1$$\n      ports:\n        \"80\": web\n" {
+		t.Fatalf("under existing x-stacks: %v\n%s", err, got4)
+	}
+}

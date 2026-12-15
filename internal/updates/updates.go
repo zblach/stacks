@@ -107,12 +107,15 @@ var digits = regexp.MustCompile(`\d+`)
 
 // shape is the regexp a tag's own form implies when there's no include filter:
 // 1.27.0 -> ^\d+\.\d+\.\d+$, v2.5.0-alpine -> ^v\d+\.\d+\.\d+-alpine$.
-func shape(tag string) *regexp.Regexp {
+func shape(tag string) *regexp.Regexp { return regexp.MustCompile(Shape(tag)) }
+
+// Shape is the include pattern a tag implies by its own form.
+func Shape(tag string) string {
 	parts := digits.Split(tag, -1)
 	for i, p := range parts {
 		parts[i] = regexp.QuoteMeta(p)
 	}
-	return regexp.MustCompile("^" + strings.Join(parts, `\d+`) + "$")
+	return "^" + strings.Join(parts, `\d+`) + "$"
 }
 
 // Newest picks the highest tag above current that passes the filters, comparing

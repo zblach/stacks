@@ -9,3 +9,6 @@
 .DS_Store
 .idea/
 .vscode/
+
+# clones of each host's own custom_apps repo (one subdirectory per host)
+/hosts/

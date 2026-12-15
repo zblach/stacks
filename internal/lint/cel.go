@@ -2,6 +2,7 @@ package lint
 
 import (
 	"fmt"
+	"github.com/zblach/stacks/internal/updates"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -34,6 +35,11 @@ func newEnv() (*cel.Env, error) {
 		cel.Function("host",
 			cel.Overload("host_string", []*cel.Type{cel.StringType}, cel.StringType,
 				cel.UnaryBinding(func(v ref.Val) ref.Val { return types.String(hostOf(string(v.(types.String)))) }))),
+		// tagshape(tag): the include pattern a tag implies by its own form, the one
+		// stacks update uses when nothing else is set (1.27.0 -> ^\d+\.\d+\.\d+$).
+		cel.Function("tagshape",
+			cel.Overload("tagshape_string", []*cel.Type{cel.StringType}, cel.StringType,
+				cel.UnaryBinding(func(v ref.Val) ref.Val { return types.String(updates.Shape(string(v.(types.String)))) }))),
 		// re(s, pattern): RE2 match with the pattern compiled once; a bad pattern is false,
 		// so a broken user regex reads as "doesn't match" (wud/tag-include relies on it).
 		cel.Function("re",

@@ -72,11 +72,27 @@ rules:
     when_disabled: wud
     doc: >-
       With the wud ruleset disabled (WUD retired), wud.* labels do nothing. lint --fix
-      or apply --fix removes them.
+      or apply --fix moves the update policy they carry into x-stacks.update (a
+      wud.tag.include that isn't just the tag's own shape becomes update.tag,
+      wud.tag.exclude becomes update.exclude, wud.watch=false becomes update.skip),
+      then removes them.
     check: service.spec.labels.filter(k, k.startsWith("wud."))
     message: "item + ' does nothing: the wud ruleset is disabled'"
     at: '["labels", item]'
     fix:
+      - xstacks.set:
+          key: update.tag
+          value: >-
+            {service.spec.labels[?"wud.tag.include"].orValue("") != tagshape(service.image.tag)
+            ? service.spec.labels[?"wud.tag.include"].orValue("") : ""}
+      - xstacks.set:
+          key: update.exclude
+          value: '{service.spec.labels[?"wud.tag.exclude"].orValue("")}'
+      - xstacks.set:
+          key: update.skip
+          value: >-
+            {service.spec.labels[?"wud.watch"].orValue("") == "false"
+            ? "opted out of update checks (was wud.watch=false)" : ""}
       - label.rm: "wud.*"
     examples:
       fires: |

@@ -98,7 +98,9 @@ services:
       auth:
         exempt: native OIDC
       update:
-        tag: ^5\.\d+$
+        tag: ^5\.\d+$$
+        exclude: rc$
+        skip: pinned by hand
 `)
 	s := load(t, root).Get("s")
 	if len(s.Diagnostics) != 0 {
@@ -114,6 +116,8 @@ services:
 		Auth:       AuthSettings{Exempt: "native OIDC"},
 		Routers:    map[string]AuthSettings{"books-opds": {Native: "OPDS basic auth"}},
 		UpdateTag:  `^5\.\d+$`,
+		UpdateExcl: `rc$`,
+		UpdateSkip: "pinned by hand",
 	}
 	got.Raw = nil
 	if !reflect.DeepEqual(got, want) {
