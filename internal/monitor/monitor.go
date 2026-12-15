@@ -507,10 +507,12 @@ func dockerProbeURL(base, container string) string {
 	return base + "/containers/json?all=true&filters=" + url.QueryEscape(f)
 }
 
-// dockerConds: the container exists, runs, and (with a healthcheck) is healthy.
-// "(unhealthy)" doesn't match *(healthy)*, and "(health: starting)" doesn't either.
+// dockerConds: the container exists (an empty list has no [0], so the State
+// condition fails), runs, and with a healthcheck is healthy. The name filter is
+// anchored, so the list never holds more than one. "(unhealthy)" doesn't match
+// *(healthy)*, and "(health: starting)" doesn't either.
 func dockerConds(healthcheck bool) []string {
-	cs := []string{"[STATUS] == 200", "len([BODY]) == 1", "[BODY][0].State == running"}
+	cs := []string{"[STATUS] == 200", "[BODY][0].State == running"}
 	if healthcheck {
 		cs = append(cs, "[BODY][0].Status == pat(*(healthy)*)")
 	}
