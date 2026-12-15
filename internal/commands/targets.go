@@ -147,9 +147,12 @@ func (r *results) print(w io.Writer) {
 	for _, l := range r.lines {
 		lvl := ui.LevelFailed
 		switch l[1] {
-		case "ok", "running":
+		case "ok", "running", "down": // down is a state reached, not a failure
 			lvl = ui.LevelOK
 		case "no containers", "stopped", "starting", "paused", "skipped", "unchanged":
+			lvl = ui.LevelWarnState
+		}
+		if strings.HasPrefix(l[1], "skipped (") { // apply: skipped (needs auth)
 			lvl = ui.LevelWarnState
 		}
 		ui.PrintLevel(w, lvl, "  "+l[0]+": "+l[1])
