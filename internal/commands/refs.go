@@ -22,7 +22,7 @@ name (in labels and env; values are never printed).
 
 With a name (a stack, stack/service, container, middleware or network), it shows
 the edges into and out of it: run it before a rename, rename by hand, then
-'stacks settle' and 'stacks refs --dangling' to catch what you missed.
+'stacks lint' and 'stacks refs --dangling' to catch what you missed.
 EXACT is "yes" when a label's grammar says it's a reference, "guess" for URL hosts.`,
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: g.completeStacks(nil, false, true),

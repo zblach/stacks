@@ -140,7 +140,7 @@ func (w WUD) Check(ctx context.Context, ts []Target) ([]Bump, []Note, error) {
 			ns = append(ns, Note{t, "WUD doesn't watch " + t.Container})
 		case !c.UpdateAvailable:
 		case c.UpdateKind.Kind != "tag":
-			ns = append(ns, Note{t, "WUD reports a " + c.UpdateKind.Kind + " update; stacks pull picks it up"})
+			ns = append(ns, Note{t, "WUD reports a " + c.UpdateKind.Kind + " update; stacks apply --pull picks it up"})
 		default:
 			_, tag, _ := SplitTag(t.Image)
 			bs = append(bs, Bump{t, tag, c.UpdateKind.RemoteValue})

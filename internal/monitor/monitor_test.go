@@ -135,9 +135,9 @@ func TestBuildDerivesProbes(t *testing.T) {
 		got[pr.Group+"/"+pr.Name] = pr.URL
 	}
 	want := map[string]string{
-		"app/web":       "http://app-web:80/healthz", // healthcheck path, same port
-		"app/py":        "http://app-py:1970/ping",   // python http.client healthcheck
-		"dozzle/dozzle": "http://dozzle:8080/",
+		"app/web":       "http://app-web:80/healthz",      // healthcheck path, same port
+		"app/py":        "http://app-py:1970/ping",        // python http.client healthcheck
+		"dozzle/dozzle": "http://dozzle:8080/healthcheck", // known route; exec healthcheck has no path
 	}
 	for k, v := range want {
 		if got[k] != v {

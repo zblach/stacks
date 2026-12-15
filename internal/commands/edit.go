@@ -22,12 +22,12 @@ const editCopy = ".compose.edit.yaml"
 func newEdit(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:   "edit <stack>",
-		Short: "Edit Compose files in $VISUAL/$EDITOR, lint before saving, then settle",
+		Short: "Edit Compose files in $VISUAL/$EDITOR, lint before saving, then apply",
 		Long: `edit works on copies next to the files (so .env and relative paths resolve), lints
 the merged copies against the whole workspace, and only saves them when they're clean or you say
 so, like visudo. The first copy's fixed name is the lock: one edit per stack at a time.
-After saving it settles the stack: fmt, then offers to bring what runs in line with
-x-stacks.disabled.`,
+After saving it runs apply on the stack: fmt, the lint gate, then a plan to bring
+what runs in line with the file (asks first).`,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: g.completeStacks(nil, false, false),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -46,7 +46,7 @@ x-stacks.disabled.`,
 			if err != nil || !saved {
 				return err
 			}
-			return g.settle(cmd, st.Name, false, false)
+			return g.apply(cmd, []string{st.Name}, applyOptions{})
 		},
 	}
 }

@@ -30,7 +30,7 @@ git checkout it).
 Tags are compared number by number. Candidates must match wud.tag.include (or
 x-stacks.update.tag), else the current tag's own shape: 1.27.0 only moves to
 d.d.d tags, v2.5.0-alpine only to vd.d.d-alpine. Digest-pinned and :latest
-images are left to 'stacks pull'.`,
+images are left to 'stacks apply --pull'.`,
 		ValidArgsFunction: g.completeStacks(nil, true, false),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			w, err := g.load(cmd.Context())

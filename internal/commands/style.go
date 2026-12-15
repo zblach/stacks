@@ -20,8 +20,8 @@ func newStyle(g *globals) *cobra.Command {
 	var write bool
 	cmd := &cobra.Command{
 		Use:   "style",
-		Short: "Show the house style new and settle --fix apply, and where each part comes from",
-		Long: `style prints the conventions 'stacks new' and 'settle --fix' apply: each value
+		Short: "Show the house style new and apply --fix use, and where each part comes from",
+		Long: `style prints the conventions 'stacks new' and 'apply --fix' use: each value
 either pinned in the config's style section, or inferred from your stacks by
 majority (the most common traefik network, entrypoint, host domain, router-name
 suffix and middleware list across your routers).
@@ -132,7 +132,7 @@ func pinStyle(path string, add map[string]any) error {
 	if style == nil || style.Kind != yaml.MappingNode {
 		style = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 		root.Content = append(root.Content,
-			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "style", HeadComment: "house style for new and settle --fix (pinned by stacks style --write)"},
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "style", HeadComment: "house style for new and apply --fix (pinned by stacks config style --write)"},
 			style)
 	}
 	for _, k := range []string{"network", "entrypoint", "host", "router_name", "middlewares"} {

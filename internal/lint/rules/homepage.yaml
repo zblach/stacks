@@ -94,7 +94,7 @@ rules:
     when_disabled: homepage
     doc: >-
       With the homepage ruleset disabled (Homepage retired), homepage.* labels do
-      nothing. lint --fix or settle --fix removes them.
+      nothing. lint --fix or apply --fix removes them.
     check: service.spec.labels.filter(k, k.startsWith("homepage."))
     message: "item + ' does nothing: the homepage ruleset is disabled'"
     at: '["labels", item]'

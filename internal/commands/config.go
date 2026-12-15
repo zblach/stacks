@@ -9,8 +9,8 @@ import (
 	"github.com/zblach/stacks/internal/lint"
 )
 
-func newConfig() *cobra.Command {
-	cmd := &cobra.Command{Use: "config", Short: "Inspect and validate stacks configuration"}
+func newConfig(g *globals) *cobra.Command {
+	cmd := &cobra.Command{Use: "config", Short: "Inspect, validate and migrate stacks configuration; show the house style"}
 	prompt := &cobra.Command{
 		Use:   "prompt",
 		Short: "Print a copyable prompt for an agent to propose config.yaml",
@@ -61,6 +61,6 @@ func newConfig() *cobra.Command {
 		},
 	}
 	validate.Annotations = map[string]string{"stacks.config-free": "true"}
-	cmd.AddCommand(prompt, schema, validate)
+	cmd.AddCommand(prompt, schema, validate, newMigrateConfig(g), newStyle(g))
 	return cmd
 }

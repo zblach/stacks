@@ -27,6 +27,7 @@ func newDebug(g *globals) *cobra.Command {
 			return enc.Encode(Dump(w, facts.Derive(w)))
 		},
 	})
+	debug.AddCommand(newDebugMonitor(g))
 	return debug
 }
 

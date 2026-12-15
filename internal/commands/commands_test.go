@@ -150,23 +150,18 @@ func TestLintExitAndJSON(t *testing.T) {
 	}
 }
 
-func TestUpGatesOnLint(t *testing.T) {
+func TestApplyGatesOnLint(t *testing.T) {
 	root := workspaceRoot(t)
 	cfg, log := fakeCompose(t, root, "")
-	r := stacks(t, cfg, "up", "bad", "clean")
-	if r.code != 1 {
-		t.Errorf("code %d", r.code)
+	r := stacks(t, cfg, "--yes", "apply", "bad", "clean")
+	if r.code != 1 || strings.Contains(calls(t, log), " up ") || !strings.Contains(r.err, "bad") {
+		t.Errorf("an ERROR in one target should stop the whole apply: %d\n%s\n%s", r.code, calls(t, log), r.err)
 	}
-	c := calls(t, log)
-	if strings.Contains(c, "bad up") || !strings.Contains(c, "clean up -d") {
-		t.Errorf("calls:\n%s\nstderr:\n%s", c, r.err)
+	if r := stacks(t, cfg, "--yes", "apply", "clean"); r.code != 0 || !strings.Contains(calls(t, log), "clean up -d") {
+		t.Errorf("clean: %d %s\n%s", r.code, r.err, calls(t, log))
 	}
-	if !strings.Contains(r.err, "summary:") || !strings.Contains(r.err, "bad: failed") {
-		t.Errorf("no summary:\n%s", r.err)
-	}
-	stacks(t, cfg, "up", "--no-lint", "bad")
-	if !strings.Contains(calls(t, log), "bad up -d") {
-		t.Error("--no-lint didn't run up")
+	if r := stacks(t, cfg, "apply", "clean"); r.code == 0 || !strings.Contains(r.err, "--yes") {
+		t.Errorf("no terminal should ask for --yes: %d %s", r.code, r.err)
 	}
 }
 
@@ -188,7 +183,7 @@ func TestDownNeedsYesWithoutTTY(t *testing.T) {
 func TestPickerNeedsTargetsWithoutTTY(t *testing.T) {
 	root := workspaceRoot(t)
 	cfg, _ := fakeCompose(t, root, "")
-	if r := stacks(t, cfg, "pull"); r.code == 0 || !strings.Contains(r.err, "name the stacks, or 'all'") {
+	if r := stacks(t, cfg, "down"); r.code == 0 || !strings.Contains(r.err, "name the stacks, or 'all'") {
 		t.Errorf("%d %s", r.code, r.err)
 	}
 }
@@ -243,17 +238,18 @@ func TestStatusDrift(t *testing.T) {
 	}
 }
 
-func TestFmtCheck(t *testing.T) {
+func TestLintFixFormats(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "lst", "compose.yaml"), "services:\n  app:\n    image: x:1.0.0\n    labels:\n      - b=2\n      - a=1\n")
+	file := filepath.Join(root, "lst", "compose.yaml")
+	writeFile(t, file, "services:\n  app:\n    image: x:1.0.0\n    labels:\n      - b=2\n      - a=1\n")
 	cfg, _ := fakeCompose(t, root, "")
-	r := stacks(t, cfg, "fmt", "--check")
-	if r.code != 1 || !strings.Contains(r.out, "+      a: \"1\"") {
-		t.Errorf("fmt --check: %d\n%s%s", r.code, r.out, r.err)
+	r := stacks(t, cfg, "--yes", "lint", "--fix", "--dirty", "lst")
+	got, _ := os.ReadFile(file)
+	if !strings.Contains(r.out, "+      a: \"1\"") || !strings.Contains(string(got), "a: \"1\"\n      b: \"2\"") {
+		t.Errorf("lint --fix: %d\n%s%s\n%s", r.code, r.out, r.err, got)
 	}
-	stacks(t, cfg, "--yes", "fmt", "lst")
-	if r := stacks(t, cfg, "fmt", "--check"); r.code != 0 || !strings.Contains(r.out, "already canonical") {
-		t.Errorf("after fmt: %d\n%s%s", r.code, r.out, r.err)
+	if r := stacks(t, cfg, "--yes", "lint", "--fix", "--dirty", "lst"); !strings.Contains(r.out, "already canonical") {
+		t.Errorf("second pass: %d\n%s%s", r.code, r.out, r.err)
 	}
 }
 
@@ -319,32 +315,19 @@ networks:
 	}
 }
 
-func TestSettleFix(t *testing.T) {
+func TestApplyFix(t *testing.T) {
 	root := workspaceRoot(t)
 	cfg, _ := fakeCompose(t, root, "")
 	writeFile(t, filepath.Join(root, "raw", "compose.yaml"), "services:\n  app:\n    image: x:1.0.0\n    environment:\n      DB_PASSWORD: s3cret\n")
 	writeFile(t, filepath.Join(root, "raw", ".env"), "OTHER=1\n")
-	r := stacks(t, cfg, "--yes", "settle", "--fix", "raw")
+	r := stacks(t, cfg, "--yes", "apply", "--fix", "raw")
 	got, _ := os.ReadFile(filepath.Join(root, "raw", "compose.yaml"))
 	env, _ := os.ReadFile(filepath.Join(root, "raw", ".env"))
 	if !strings.Contains(string(got), "cap_drop") || string(env) != "OTHER=1\nDB_PASSWORD='s3cret'\n" || strings.Contains(r.out+r.err, "s3cret") {
 		t.Errorf("%d\n%s\n%q\n%s%s", r.code, got, env, r.out, r.err)
 	}
-	if r := stacks(t, cfg, "--yes", "settle", "--fix", "raw"); !strings.Contains(r.out, "already in house style") {
+	if r := stacks(t, cfg, "--yes", "apply", "--fix", "raw"); !strings.Contains(r.out, "already in house style") {
 		t.Errorf("second --fix should be a no-op:\n%s%s", r.out, r.err)
-	}
-}
-
-func TestSettleOutsideGit(t *testing.T) {
-	root := workspaceRoot(t)
-	cfg, _ := fakeCompose(t, root, "")
-	if r := stacks(t, cfg, "settle"); r.code == 0 || !strings.Contains(r.err, "name the stacks to settle") {
-		t.Errorf("%d %s", r.code, r.err)
-	}
-	r := stacks(t, cfg, "settle", "clean")
-	// Enabled but no containers: no terminal, so it says what to run.
-	if r.code != 0 || !strings.Contains(r.err, "stacks up clean") {
-		t.Errorf("%d\n%s%s", r.code, r.out, r.err)
 	}
 }
 
@@ -389,7 +372,7 @@ func TestMigrateConfig(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	writeFile(t, filepath.Join(xdg, "stacks", "auth-middleware"), "tinyauth-bwalrus@docker\n")
 	t.Setenv("STACKS_WUD_URL", "https://wud.example.com")
-	r := stacks(t, cfg, "migrate-config")
+	r := stacks(t, cfg, "config", "migrate")
 	for _, want := range []string{"name: tinyauth-bwalrus@docker", "source: wud", "url: https://wud.example.com"} {
 		if !strings.Contains(r.out, want) {
 			t.Errorf("missing %q:\n%s%s", want, r.out, r.err)
@@ -425,21 +408,21 @@ func TestStyleWrite(t *testing.T) {
 	root := workspaceRoot(t)
 	writeFile(t, filepath.Join(root, "routed", "compose.yaml"), "services:\n  web:\n    image: nginx:1.27.0\n    labels:\n      traefik.enable: \"true\"\n      traefik.docker.network: edge\n      traefik.http.routers.routed-x.rule: Host(`routed.example.org`)\n      traefik.http.routers.routed-x.entrypoints: websecure\n")
 	cfg, _ := fakeCompose(t, root, "")
-	r := stacks(t, cfg, "style")
+	r := stacks(t, cfg, "config", "style")
 	if !strings.Contains(r.out, "{name}.example.org\tinferred") || !strings.Contains(r.out, "{name}-x\tinferred") {
 		t.Errorf("%s%s", r.out, r.err)
 	}
-	if r := stacks(t, cfg, "style", "--write"); r.code != 0 {
+	if r := stacks(t, cfg, "config", "style", "--write"); r.code != 0 {
 		t.Fatalf("%s", r.err)
 	}
 	got, _ := os.ReadFile(cfg)
 	if !strings.Contains(string(got), "compose:") || !strings.Contains(string(got), `host: '{name}.example.org'`) {
 		t.Errorf("config:\n%s", got)
 	}
-	if r := stacks(t, cfg, "style"); !strings.Contains(r.out, "{name}.example.org\tconfig") {
+	if r := stacks(t, cfg, "config", "style"); !strings.Contains(r.out, "{name}.example.org\tconfig") {
 		t.Errorf("after --write:\n%s", r.out)
 	}
-	if r := stacks(t, cfg, "style", "--write"); !strings.Contains(r.out, "nothing to pin") {
+	if r := stacks(t, cfg, "config", "style", "--write"); !strings.Contains(r.out, "nothing to pin") {
 		t.Errorf("second --write: %s", r.out)
 	}
 }

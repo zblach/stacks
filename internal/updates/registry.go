@@ -30,7 +30,7 @@ func (r Registry) Check(ctx context.Context, ts []Target) ([]Bump, []Note, error
 		_, tag, _ := SplitTag(t.Image)
 		switch {
 		case t.Digest:
-			out[i].n = &Note{t, "follows a digest (wud.watch.digest); stacks pull picks it up"}
+			out[i].n = &Note{t, "follows a digest (wud.watch.digest); stacks apply --pull picks it up"}
 			continue
 		case tag == "" || tag == "latest":
 			out[i].n = &Note{t, "no pinned tag to bump"}

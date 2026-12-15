@@ -32,7 +32,9 @@ Rules see the whole workspace (a middleware defined in one stack, used in anothe
 so naming a stack filters the report; it doesn't lint that stack alone.
 
 --fix applies the fixes rules carry (all of them, or --fix=rule/id,...) to the
-named stacks, re-linting between passes. It shows one diff, asks once, and writes
+named stacks, re-linting between passes. Bare --fix also formats the files (labels
+as a sorted map, re-indented, comments kept; shows a diff, asks) and regenerates
+the monitor file. It shows one diff, asks once, and writes
 every file or none; a fix that would add an ERROR anywhere writes nothing. Files
 with uncommitted changes are refused (--dirty to allow), so a fix pass is one commit
 to undo. The report afterwards is of the fixed files.`,
@@ -54,6 +56,7 @@ to undo. The report afterwards is of the fixed files.`,
 				if fix != "all" {
 					fo.rules = splitCSV([]string{fix})
 				}
+				fmted := map[string]bool{}
 				if !(len(args) == 0 || (len(args) == 1 && args[0] == "all")) {
 					for _, t := range ts {
 						fo.stacks = append(fo.stacks, t.Stack.Name)
@@ -62,6 +65,27 @@ to undo. The report afterwards is of the fixed files.`,
 				wrote, err := g.ruleFixes(cmd, fo)
 				if err != nil {
 					return err
+				}
+				if fix == "all" {
+					if w, err = g.load(cmd.Context()); err != nil {
+						return err
+					}
+					for _, t := range ts {
+						if st := w.Get(t.Stack.Name); st != nil && st.Source != nil && !fmted[st.Name] {
+							fmted[st.Name] = true
+							state, err := g.fmtStack(cmd, st, false)
+							if err != nil {
+								return fmt.Errorf("%s: %w", st.Name, err)
+							}
+							wrote = wrote || state == "ok"
+						}
+					}
+					if w, err = g.load(cmd.Context()); err != nil {
+						return err
+					}
+					if err := g.regenMonitor(cmd, w); err != nil {
+						return fmt.Errorf("monitor: %w", err)
+					}
 				}
 				if wrote {
 					if w, err = g.load(cmd.Context()); err != nil {

@@ -16,9 +16,9 @@ import (
 func newMigrateConfig(g *globals) *cobra.Command {
 	var write bool
 	cmd := &cobra.Command{
-		Use:   "migrate-config",
+		Use:   "migrate",
 		Short: "Turn 0.1's env vars and one-line files into config.yaml",
-		Long: `migrate-config reads what stacks 0.1 used (STACKS_ROOT,
+		Long: `migrate reads what stacks 0.1 used (STACKS_ROOT,
 STACKS_WUD_URL or ~/.config/stacks/wud-url, STACKS_AUTH_MIDDLEWARE or
 ~/.config/stacks/auth-middleware, ~/.config/stacks/wud-auth) and prints the
 equivalent config.yaml. --write saves it, unless a config.yaml already exists.
@@ -54,7 +54,7 @@ The WUD auth header stays in its own 0600 file; config.yaml only points at it.`,
 				out["updates"] = map[string]any{"source": "wud", "wud": wud}
 			}
 			var buf bytes.Buffer
-			buf.WriteString("# stacks 0.2 config, from 0.1 settings by stacks migrate-config\n")
+			buf.WriteString("# stacks 0.2 config, from 0.1 settings by stacks config migrate\n")
 			enc := yaml.NewEncoder(&buf)
 			enc.SetIndent(2)
 			if err := enc.Encode(out); err != nil {

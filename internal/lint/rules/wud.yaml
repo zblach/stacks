@@ -72,7 +72,7 @@ rules:
     when_disabled: wud
     doc: >-
       With the wud ruleset disabled (WUD retired), wud.* labels do nothing. lint --fix
-      or settle --fix removes them.
+      or apply --fix removes them.
     check: service.spec.labels.filter(k, k.startsWith("wud."))
     message: "item + ' does nothing: the wud ruleset is disabled'"
     at: '["labels", item]'

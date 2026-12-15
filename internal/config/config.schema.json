@@ -47,7 +47,7 @@
     },
     "style": {
       "type": "object", "additionalProperties": false,
-      "description": "Traefik conventions used by new and settle --fix. Empty values are learned from existing stacks.",
+      "description": "Traefik conventions used by new and apply --fix. Empty values are learned from existing stacks.",
       "properties": {
         "network": { "type": "string" },
         "entrypoint": { "type": "string" },

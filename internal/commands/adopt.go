@@ -19,10 +19,10 @@ import (
 )
 
 // A stack's compose project name comes from its top-level name: or its directory.
-// Change it (fmt and settle --fix pin name: to the stack) and the containers that
+// Change it (apply --fix pins name: to the stack) and the containers that
 // are running belong to the old project: up then dies on "container name already
 // in use", and named volumes come back empty under the new prefix. Preflight
-// catches that before compose does; adopt moves the stack over.
+// catches that before compose does; apply offers to take the stack over.
 
 type dockerContainer struct {
 	Names  string `json:"Names"`
@@ -77,6 +77,8 @@ type takeover struct {
 	old        []string // other projects holding container names it defines
 	containers []string // "name (project, state)"
 	volumes    []takeoverVolume
+	data       []byte // the compose file, and as a takeover would write it
+	pinned     []byte
 }
 
 type takeoverVolume struct {
@@ -164,96 +166,45 @@ func (t *takeover) report(w interface{ Write([]byte) (int, error) }, stack strin
 	for _, v := range t.volumes {
 		ui.PrintLevel(w, ui.LevelError, fmt.Sprintf("  volume %s would start empty as %s; its data is in %s", v.key, v.new, v.old))
 	}
-	fmt.Fprintf(w, "%s: run 'stacks adopt %s' to take down the old project (volumes kept) and pin the volume names\n", stack, stack)
 }
 
-func newAdopt(g *globals) *cobra.Command {
-	return &cobra.Command{
-		Use:   "adopt <stack>...",
-		Short: "Move a stack whose compose project name changed off its old project",
-		Long: `When a stack's project name changes (a name: added or edited, a directory renamed),
-its running containers still belong to the old project, and up fails on container
-names already in use. adopt takes the old project down (never with -v: volumes
-are kept), and pins each named volume whose data is under the old project's
-prefix with a name: in the compose file, so the stack keeps its data. Then run
-stacks up. It shows the file diff and asks before doing anything.`,
-		Args:              cobra.MinimumNArgs(1),
-		ValidArgsFunction: g.completeStacks(nil, false, false),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
-			w, err := g.load(ctx)
-			if err != nil {
-				return err
-			}
-			out, errw := cmd.OutOrStdout(), stderr(cmd)
-			var rs results
-			for _, name := range args {
-				st := w.Get(name)
-				if st == nil || st.File == "" {
-					fmt.Fprintf(errw, "no stack named %s\n", name)
-					rs.add(name, "failed")
-					continue
-				}
-				t := g.preflight(ctx, st)
-				if t.empty() {
-					fmt.Fprintf(out, "%s: nothing to adopt (no container it names belongs to another project)\n", name)
-					rs.add(name, "unchanged")
-					continue
-				}
-				data, err := os.ReadFile(st.File)
-				if err != nil {
-					return err
-				}
-				pinned := data
-				for _, v := range t.volumes {
-					if pinned, err = yamledit.SetVolumeName(pinned, v.key, v.old); err != nil {
-						fmt.Fprintf(errw, "%s: %v\n", name, err)
-						rs.add(name, "failed")
-						break
-					}
-				}
-				if err != nil {
-					continue
-				}
-				fmt.Fprintf(out, "%s: take down project %s (volumes kept)\n", name, strings.Join(t.old, ", "))
-				if string(pinned) != string(data) {
-					showDiff(out, st.File, data, pinned)
-				}
-				if !g.yes {
-					ok, err := ui.Confirm("Adopt " + name + "?")
-					if errors.Is(err, ui.ErrNoTTY) {
-						return fmt.Errorf("no terminal to ask; pass --yes")
-					}
-					if err != nil || !ok {
-						rs.add(name, "skipped")
-						continue
-					}
-				}
-				if string(pinned) != string(data) {
-					if err := writeKeepMode(st.File, pinned); err != nil {
-						return err
-					}
-				}
-				failed := false
-				for _, p := range t.old {
-					if p == "(not compose)" {
-						fmt.Fprintf(errw, "%s: a container it names isn't from compose; remove it by hand (docker rm)\n", name)
-						failed = true
-						continue
-					}
-					if err := g.compose(cmd).Run(ctx, "", "-p", p, "down"); err != nil {
-						failed = true
-					}
-				}
-				if failed {
-					rs.add(name, "failed")
-					continue
-				}
-				fmt.Fprintf(out, "%s: adopted; run stacks up %s\n", name, name)
-				rs.add(name, "ok")
-			}
-			rs.print(errw)
-			return rs.err()
-		},
+// planTakeover shows how apply would move a stack whose compose project name
+// changed (a name: added or edited, a directory renamed) off its old project:
+// the old project down (never with -v: volumes are kept), and each named volume
+// whose data sits under the old project's prefix pinned with a name:, so the
+// stack keeps its data. It fills t.pinned with the file as it would be written.
+func (g *globals) planTakeover(cmd *cobra.Command, st *workspace.Stack, t *takeover) error {
+	t.report(stderr(cmd), st.Name)
+	data, err := os.ReadFile(st.File)
+	if err != nil {
+		return err
 	}
+	t.data, t.pinned = data, data
+	for _, v := range t.volumes {
+		if t.pinned, err = yamledit.SetVolumeName(t.pinned, v.key, v.old); err != nil {
+			return err
+		}
+	}
+	if string(t.pinned) != string(data) {
+		showDiff(cmd.OutOrStdout(), st.File, data, t.pinned)
+	}
+	return nil
+}
+
+// takeOver carries out a planned takeover, once apply's plan was agreed to.
+func (g *globals) takeOver(cmd *cobra.Command, st *workspace.Stack, t *takeover) error {
+	if string(t.pinned) != string(t.data) {
+		if err := writeKeepMode(st.File, t.pinned); err != nil {
+			return err
+		}
+	}
+	for _, p := range t.old {
+		if p == "(not compose)" {
+			return errors.New("a container it names isn't from compose; remove it by hand (docker rm)")
+		}
+		if err := g.compose(cmd).Run(cmd.Context(), "", "-p", p, "down"); err != nil {
+			return err
+		}
+	}
+	return nil
 }

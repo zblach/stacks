@@ -197,7 +197,7 @@ func Build(w *workspace.Workspace, f *facts.Facts, cfg *config.Config) *Plan {
 					path = ss.HealthcheckPath
 				}
 				if path == "" {
-					path = "/"
+					path = knownPath(sc.Image)
 				}
 				ss.Probes = append(ss.Probes, mk("http", "http://"+host+":"+port+path, "", httpConds))
 			case routed:
@@ -332,6 +332,27 @@ func PublicHostOf(labels map[string]string) string {
 		}
 	}
 	return ""
+}
+
+// knownPaths are unauthenticated health routes for images whose compose
+// healthcheck is an exec subcommand, so there's no HTTP path to read from it.
+// Dozzle behind forward-proxy auth answers / with an error but /healthcheck
+// (what `/dozzle healthcheck` calls) with 200.
+var knownPaths = []struct {
+	image *regexp.Regexp
+	path  string
+}{
+	{dozzleImage, "/healthcheck"},
+}
+
+// knownPath is the health route for a known image, else /.
+func knownPath(image string) string {
+	for _, k := range knownPaths {
+		if k.image.MatchString(image) {
+			return k.path
+		}
+	}
+	return "/"
 }
 
 var dozzleImage = regexp.MustCompile(`(^|/)amir20/dozzle(:|@|$)`)

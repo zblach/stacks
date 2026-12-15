@@ -10,12 +10,12 @@ rules:
     level: error
     scope: workspace
     doc: >-
-      The generated monitor file matches the compose files. settle (and stacks
-      monitor) rewrite it; a hand edit or a git pull can leave it behind.
+      The generated monitor file matches the compose files. apply and lint
+      --fix rewrite it; a hand edit or a git pull can leave it behind.
     check: workspace.monitor.stale != ""
     message: >-
       'monitor file ' + workspace.monitor.output + ' is ' + workspace.monitor.stale
-      + '; run stacks monitor (settle does it too)'
+      + '; run stacks lint --fix (apply does it too)'
 
   - id: monitor/setup
     level: error

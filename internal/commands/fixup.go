@@ -170,7 +170,7 @@ func (g *globals) fixStack(cmd *cobra.Command, st *workspace.Stack) error {
 	if !g.yes {
 		ok, err := ui.Confirm("Write " + st.File + "?")
 		if errors.Is(err, ui.ErrNoTTY) {
-			fmt.Fprintf(stderr(cmd), "%s: not fixed (no terminal to ask; stacks --yes settle --fix %s)\n", st.Name, st.Name)
+			fmt.Fprintf(stderr(cmd), "%s: not fixed (no terminal to ask; stacks --yes apply --fix %s)\n", st.Name, st.Name)
 			return nil
 		}
 		if err != nil || !ok {

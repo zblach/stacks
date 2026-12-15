@@ -1,5 +1,7 @@
 # stacks 0.2: Go rewrite design
 
+> Command set revised (Dec 2026): `up` and `settle` folded into `apply`, `fmt` into `lint --fix`, `migrate-config` and `style` moved under `config`; `pull`, `prune`, `list`, `monitor` and `adopt` removed. The README has the current list.
+
 Dec 14, 2026 · @Zak
 
 ## Summary
@@ -221,13 +223,3 @@ For you, the break is small. `stacks` stays the command name, `x-stacks` keeps i
 - [ ] **Repo layout:** rewrite on a `go` branch in `zblach/stacks`, or start a fresh history?
 - [ ] **`status` drift column:** decided, yes. `status` lists every stack, disabled ones included, with an ENABLED column and a DRIFT column. DRIFT names the services whose config hash differs from their running container. It's read-only and cheap, unlike `up --changed`.
 - [ ] **Rule language:** decided, CEL. The yq rules are rewritten, not ported; the bats fixtures keep the findings honest.
-
-## Addendum: monitoring from facts (0.2.2)
-
-Homepage is retired on the house host, and Gatus replaces it. Homepage needed per-service labels, which drifted. Monitoring instead comes from facts stacks already holds, so compose files carry nothing by default.
-
-- **`internal/monitor`** derives a generic `Probe{name, group, url, kind, container, logs_url}` per routed service, on its internal URL. A compiled-in `Writer` renders the probes, with Gatus first, the same deal as facts providers. `monitor.writer: none` turns the feature off.
-- **Output is a generated file, not a fix-up.** Gatus merges every YAML file in its config directory, so `stacks.yaml` sits beside the hand-written `config.yaml`. `settle` regenerates it, and `monitor/stale` is the lockfile check.
-- **`x-stacks.monitor`** holds overrides (`path`, `port`, `url`, `name`, `group`, `interval`, `conditions`, `tcp`) plus two reasons: `skip` and `healthcheck`. A reason beats a suppression.
-- **Dozzle:** Gatus has no per-endpoint link, so the `/show?name=<container>` link goes in each endpoint's alert description, alongside a Logs header button. `dev.dozzle.url` labels, written by fix and checked by `dozzle/url`, link the other way.
-- **Homepage support stays,** as a dormant integration. It activates only on Homepage config or `homepage.*` labels, and stacks is public, so removing it would break other users for no gain on this host.

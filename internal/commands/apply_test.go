@@ -102,11 +102,11 @@ func TestLintFix(t *testing.T) {
 	}
 }
 
-func TestUpAndDownFollowDependencies(t *testing.T) {
+func TestApplyAndDownFollowDependencies(t *testing.T) {
 	root := depRoot(t)
 	cfg, log := fakeCompose(t, root, "")
-	if r := stacks(t, cfg, "up", "all"); r.code != 0 {
-		t.Fatalf("up: %d %s", r.code, r.err)
+	if r := stacks(t, cfg, "--yes", "apply", "all"); r.code != 0 {
+		t.Fatalf("apply: %d %s", r.code, r.err)
 	}
 	c := calls(t, log)
 	i, j := strings.Index(c, "zauth up -d --wait"), strings.Index(c, "app up -d")
@@ -121,13 +121,13 @@ func TestUpAndDownFollowDependencies(t *testing.T) {
 	}
 }
 
-func TestUpRefusesFeaturesTheHostComposeLacks(t *testing.T) {
+func TestApplyRefusesFeaturesTheHostComposeLacks(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "clean", "compose.yaml"), strings.Replace(cleanStack, "    labels:\n",
 		"    healthcheck:\n      test: [CMD, \"true\"]\n      start_interval: 2s\n    labels:\n", 1))
 	cfg, log := fakeCompose(t, root, "")
 	t.Setenv("FAKE_COMPOSE_VERSION", "2.18.1")
-	r := stacks(t, cfg, "up", "clean")
+	r := stacks(t, cfg, "--yes", "apply", "clean")
 	if r.code == 0 || strings.Contains(calls(t, log), "clean up") {
 		t.Fatalf("up ran on a file the host compose refuses: %d\n%s", r.code, calls(t, log))
 	}
@@ -135,7 +135,7 @@ func TestUpRefusesFeaturesTheHostComposeLacks(t *testing.T) {
 		t.Fatalf("stderr:\n%s", r.err)
 	}
 	t.Setenv("FAKE_COMPOSE_VERSION", "5.8.1")
-	if r := stacks(t, cfg, "up", "clean"); r.code != 0 {
+	if r := stacks(t, cfg, "--yes", "apply", "clean"); r.code != 0 {
 		t.Fatalf("new compose: %d %s", r.code, r.err)
 	}
 }
@@ -151,7 +151,7 @@ func fakeDocker(t *testing.T, ps, volumes string) {
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 }
 
-func TestUpCatchesRenamedProject(t *testing.T) {
+func TestApplyTakesOverRenamedProject(t *testing.T) {
 	root := t.TempDir()
 	stack := "name: books\n" + strings.Replace(cleanStack, "    labels:\n", "    volumes: [data:/data]\n    labels:\n", 1) + "\nvolumes:\n  data:\n"
 	writeFile(t, filepath.Join(root, "books", "compose.yaml"), stack)
@@ -159,18 +159,24 @@ func TestUpCatchesRenamedProject(t *testing.T) {
 	fakeDocker(t,
 		`{"Names":"clean","State":"running","Labels":"com.docker.compose.project=book_orbit,com.docker.compose.service=app"}`,
 		`{"Name":"book_orbit_data","Labels":"com.docker.compose.project=book_orbit,com.docker.compose.volume=data"}`)
-	r := stacks(t, cfg, "up", "books")
-	if r.code == 0 || strings.Contains(calls(t, log), "books up") {
-		t.Fatalf("up ran into the old project: %d\n%s", r.code, calls(t, log))
+	// No terminal and no --yes: the plan names the takeover, nothing runs.
+	r := stacks(t, cfg, "apply", "books")
+	if r.code == 0 || strings.Contains(calls(t, log), "books up") || strings.Contains(calls(t, log), "down") {
+		t.Fatalf("apply ran without a yes: %d\n%s", r.code, calls(t, log))
 	}
-	for _, want := range []string{"compose/project-renamed project is now books, but clean (project book_orbit, running)", "volume data would start empty as books_data; its data is in book_orbit_data", "stacks adopt books"} {
-		if !strings.Contains(r.err, want) {
-			t.Fatalf("want %q in\n%s", want, r.err)
+	for _, want := range []string{"compose/project-renamed project is now books, but clean (project book_orbit, running)",
+		"volume data would start empty as books_data; its data is in book_orbit_data", "first: down project book_orbit, volumes kept"} {
+		if !strings.Contains(r.out+r.err, want) {
+			t.Fatalf("want %q in\n%s%s", want, r.out, r.err)
 		}
 	}
-	r = stacks(t, cfg, "--yes", "adopt", "books")
+	r = stacks(t, cfg, "--yes", "apply", "books")
 	got, _ := os.ReadFile(filepath.Join(root, "books", "compose.yaml"))
-	if r.code != 0 || !strings.HasSuffix(string(got), "volumes:\n  data:\n    name: book_orbit_data\n") || !strings.Contains(calls(t, log), "-p book_orbit down") || strings.Contains(calls(t, log), "-v") {
-		t.Fatalf("adopt: %d %s\n%s\n%s", r.code, r.err, got, calls(t, log))
+	c := calls(t, log)
+	if r.code != 0 || !strings.HasSuffix(string(got), "volumes:\n  data:\n    name: book_orbit_data\n") || strings.Contains(c, "-v") {
+		t.Fatalf("takeover: %d %s\n%s\n%s", r.code, r.err, got, c)
+	}
+	if i, j := strings.Index(c, "-p book_orbit down"), strings.Index(c, "books up -d"); i < 0 || j < 0 || i > j {
+		t.Fatalf("want the old project down before up:\n%s", c)
 	}
 }

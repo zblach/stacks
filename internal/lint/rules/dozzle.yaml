@@ -1,6 +1,6 @@
 # Dozzle log links. With Dozzle in the workspace (or monitor.logs.labels: true),
 # every routed service carries dev.dozzle.url pointing at its public host, so the
-# log view links back to the app. settle --fix writes it.
+# log view links back to the app. apply --fix writes it.
 ruleset: dozzle
 integration: dozzle
 rules:
@@ -13,5 +13,5 @@ rules:
     message: >-
       (service.spec.labels[?"dev.dozzle.url"].orValue("") == "" ? 'no dev.dozzle.url' :
       'dev.dozzle.url is ' + string(service.spec.labels["dev.dozzle.url"]))
-      + ', want ' + service.monitor.dozzle_url + ' (stacks settle --fix ' + service.stack + ')'
+      + ', want ' + service.monitor.dozzle_url + ' (stacks apply --fix ' + service.stack + ')'
     at: '["labels", "dev.dozzle.url"]'

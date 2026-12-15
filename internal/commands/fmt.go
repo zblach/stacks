@@ -14,48 +14,6 @@ import (
 	"github.com/zblach/stacks/internal/yamledit"
 )
 
-func newFmt(g *globals) *cobra.Command {
-	var check bool
-	cmd := &cobra.Command{
-		Use:   "fmt [stack...|all]",
-		Short: "Normalize compose files: labels as a sorted map (shows a diff, asks first)",
-		Long: `fmt rewrites labels as a sorted string map and re-indents, keeping comments and
-blank lines between services. A rewrite that would drop a comment is skipped.
---check writes nothing and exits 1 when a file isn't canonical.`,
-		ValidArgsFunction: g.completeStacks(nil, true, false),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			w, err := g.load(cmd.Context())
-			if err != nil {
-				return err
-			}
-			ts, err := g.targets(cmd, w, args, pickMode{defaultAll: check})
-			if err != nil {
-				return err
-			}
-			var rs results
-			for _, t := range ts {
-				state, err := g.fmtStack(cmd, t.Stack, check)
-				if err != nil {
-					fmt.Fprintf(stderr(cmd), "%s: %v\n", t.Stack.Name, err)
-					state = "failed"
-				}
-				rs.add(t.Stack.Name, state)
-			}
-			rs.print(stderr(cmd))
-			if check {
-				for _, l := range rs.lines {
-					if l[1] == "would change" {
-						return exitError{1}
-					}
-				}
-			}
-			return rs.err()
-		},
-	}
-	cmd.Flags().BoolVar(&check, "check", false, "write nothing; exit 1 if any file would change")
-	return cmd
-}
-
 // fmtStack formats one stack's file; the result is ok, unchanged, skipped, or (with
 // check) would change.
 func (g *globals) fmtStack(cmd *cobra.Command, st *workspace.Stack, check bool) (string, error) {

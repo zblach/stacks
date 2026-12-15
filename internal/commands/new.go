@@ -23,18 +23,18 @@ func newNew(g *globals) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "new <name>",
-		Short: "Create a stack: paste a compose sample, fix it up to house style, settle",
+		Short: "Create a stack: paste a compose sample, fix it up to house style, apply",
 		Long: `new opens your editor on a scratch file. Paste an upstream compose sample, save
 and quit, and stacks fixes it up to the house style it learned from your other
-stacks (see 'stacks settle --fix'): the HTTP port routed through Traefik behind your
+stacks (see 'stacks apply --fix'): the HTTP port routed through Traefik behind your
 middlewares instead of published, configured tracker metadata where applicable,
 docker.sock swapped for a read-only
 socket proxy, hardening, literal secrets moved to .env. You see one diff and the
 notes, then write, edit the paste again, or discard.
 
 The stack is built in a scratch directory and moved into place only once written,
-with .env (0600, holding any moved secrets) and data/; then it's settled (lint,
-and an offer to bring it up). --from FILE seeds the editor; with --no-edit the file
+with .env (0600, holding any moved secrets) and data/; then apply runs (lint,
+and a plan to bring it up). --from FILE seeds the editor; with --no-edit the file
 is fixed and written without an editor or a question (for scripts).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -136,8 +136,8 @@ is fixed and written without an editor or a question (for scripts).`,
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "created %s: compose.yaml, .env, data/\n", dir)
 			// A first draft: lint findings are a to-do list for edit, not a failure.
-			if err := g.settle(cmd, name, false, false); err != nil && !Quiet(err) {
-				return err
+			if err := g.apply(cmd, []string{name}, applyOptions{}); err != nil && !Quiet(err) {
+				fmt.Fprintf(stderr(cmd), "%s: not brought up: %v\n", name, err)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "next: stacks edit %s\n", name)
 			return nil

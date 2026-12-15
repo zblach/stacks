@@ -33,11 +33,12 @@ func NewRoot(version string) *cobra.Command {
 		Use:   "stacks",
 		Short: "Lint and run a directory of docker compose stacks",
 		Long: `stacks keeps a directory of compose stacks (one per subdirectory) honest: one
-lint over the whole workspace, a gate in front of up and update, and the edits
-(fmt, disable, enable, update) that keep compose.yaml the only state.
+lint over the whole workspace, one verb (apply) that brings files and containers
+in line, in dependency order, and the edits (new, edit, disable, enable, update)
+that keep compose.yaml the only state.
 
-Targets are stack names, stack/service (lint), or 'all'. lint and status default to
-every enabled stack; other commands ask, or take 'all'.`,
+Targets are stack names, stack/service (lint), or 'all'. lint, status and apply
+default to every stack; other commands ask, or take 'all'.`,
 		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -65,11 +66,11 @@ every enabled stack; other commands ask, or take 'all'.`,
 			root.AddCommand(c)
 		}
 	}
-	add("check", newLint(g), newStatus(g), newList(g), newRefs(g), newRules(g))
-	add("run", newApply(g), newCompose(g, "up"), newCompose(g, "down"), newCompose(g, "pull"), newUpdate(g), newPrune(g))
-	add("edit", newStyle(g), newFmt(g), newToggle(g, true), newToggle(g, false), newAdopt(g), newNew(g), newEdit(g), newSettle(g), newMonitor(g), newMigrateConfig(g))
+	add("check", newLint(g), newStatus(g), newRefs(g), newRules(g))
+	add("run", newApply(g), newDown(g), newUpdate(g))
+	add("edit", newNew(g), newEdit(g), newToggle(g, true), newToggle(g, false))
 	root.AddCommand(newDebug(g))
-	root.AddCommand(newConfig())
+	root.AddCommand(newConfig(g))
 	return root
 }
 

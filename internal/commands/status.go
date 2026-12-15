@@ -16,6 +16,7 @@ import (
 )
 
 func newStatus(g *globals) *cobra.Command {
+	var names bool
 	cmd := &cobra.Command{
 		Use:   "status [stack...|all]",
 		Short: "One table of every container, with drift from compose.yaml",
@@ -26,7 +27,8 @@ DRIFT compares the container with the file, using compose's own config hash:
   not created    a service with no container
   orphan         a container for a service the file no longer has
   disabled       the stack is disabled but this container is running
-Several stacks end with each one's state (running, stopped, partial, ...).`,
+Several stacks end with each one's state (running, stopped, partial, ...).
+--names only prints the stack names, one per line, without asking compose.`,
 		ValidArgsFunction: g.completeStacks(nil, true, false),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			w, err := g.load(cmd.Context())
@@ -36,6 +38,12 @@ Several stacks end with each one's state (running, stopped, partial, ...).`,
 			ts, err := g.targets(cmd, w, args, pickMode{defaultAll: true, disabled: true})
 			if err != nil {
 				return err
+			}
+			if names {
+				for _, t := range ts {
+					fmt.Fprintln(cmd.OutOrStdout(), t.Stack.Name)
+				}
+				return nil
 			}
 			f := facts.Derive(w)
 			r := g.compose(cmd)
@@ -58,6 +66,7 @@ Several stacks end with each one's state (running, stopped, partial, ...).`,
 			return res.err()
 		},
 	}
+	cmd.Flags().BoolVar(&names, "names", false, "only print stack names, one per line")
 	return cmd
 }
 
