@@ -27,7 +27,8 @@ down what no file asks for any more. Compose still decides what changed.
   1. lint gate: any ERROR in the targets or the workspace and nothing runs
   2. down: disabled stacks that still run, and projects under the root whose
      directory has no compose file any more (dependents first)
-  3. up -d, each stack after the stacks it needs, with --wait when a stack that
+  3. up -d, each stack after the stacks it needs (a stack whose containers still
+     run under an old project name stops here: see stacks adopt), with --wait when a stack that
      needs it asks for stack_healthy. A stack whose required dependency failed is
      skipped; independent stacks carry on.
 
@@ -166,6 +167,12 @@ defines, a container name, a URL host) and from x-stacks.depends_on; see
 					continue
 				}
 				ui.Heading(errw, "== "+n)
+				if tk := g.preflight(ctx, w.Get(n)); !tk.empty() {
+					tk.report(errw, n)
+					state[n] = "failed"
+					rs.add(n, "failed")
+					continue
+				}
 				a := []string{"up", "-d"}
 				if wait[n] {
 					a = append(a, "--wait")

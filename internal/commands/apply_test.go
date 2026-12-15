@@ -139,3 +139,38 @@ func TestUpRefusesFeaturesTheHostComposeLacks(t *testing.T) {
 		t.Fatalf("new compose: %d %s", r.code, r.err)
 	}
 }
+
+// fakeDocker puts a docker stand-in on PATH that answers ps and volume ls.
+func fakeDocker(t *testing.T, ps, volumes string) {
+	t.Helper()
+	dir := t.TempDir()
+	body := "#!/bin/sh\ncase \"$1\" in\n  ps) cat <<'EOF'\n" + ps + "\nEOF\n  ;;\n  volume) cat <<'EOF'\n" + volumes + "\nEOF\n  ;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+}
+
+func TestUpCatchesRenamedProject(t *testing.T) {
+	root := t.TempDir()
+	stack := "name: books\n" + strings.Replace(cleanStack, "    labels:\n", "    volumes: [data:/data]\n    labels:\n", 1) + "\nvolumes:\n  data:\n"
+	writeFile(t, filepath.Join(root, "books", "compose.yaml"), stack)
+	cfg, log := fakeCompose(t, root, "")
+	fakeDocker(t,
+		`{"Names":"clean","State":"running","Labels":"com.docker.compose.project=book_orbit,com.docker.compose.service=app"}`,
+		`{"Name":"book_orbit_data","Labels":"com.docker.compose.project=book_orbit,com.docker.compose.volume=data"}`)
+	r := stacks(t, cfg, "up", "books")
+	if r.code == 0 || strings.Contains(calls(t, log), "books up") {
+		t.Fatalf("up ran into the old project: %d\n%s", r.code, calls(t, log))
+	}
+	for _, want := range []string{"compose/project-renamed project is now books, but clean (project book_orbit, running)", "volume data would start empty as books_data; its data is in book_orbit_data", "stacks adopt books"} {
+		if !strings.Contains(r.err, want) {
+			t.Fatalf("want %q in\n%s", want, r.err)
+		}
+	}
+	r = stacks(t, cfg, "--yes", "adopt", "books")
+	got, _ := os.ReadFile(filepath.Join(root, "books", "compose.yaml"))
+	if r.code != 0 || !strings.HasSuffix(string(got), "volumes:\n  data:\n    name: book_orbit_data\n") || !strings.Contains(calls(t, log), "-p book_orbit down") || strings.Contains(calls(t, log), "-v") {
+		t.Fatalf("adopt: %d %s\n%s\n%s", r.code, r.err, got, calls(t, log))
+	}
+}

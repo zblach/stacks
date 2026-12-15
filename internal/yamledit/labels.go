@@ -382,3 +382,49 @@ func LabelKeys(data []byte, service string) []string {
 	sort.Strings(out)
 	return out
 }
+
+// SetVolumeName pins a top-level named volume's name: (so a renamed project keeps
+// using the volume its data is in). A volume written as "key:" or "key: {}" gets a
+// block with the name; a block mapping gets the key added or changed in place.
+func SetVolumeName(data []byte, key, name string) ([]byte, error) {
+	root, err := parse(data)
+	if err != nil {
+		return nil, err
+	}
+	_, vols := get(root, "volumes")
+	k, v := get(vols, key)
+	if k == nil {
+		return nil, fmt.Errorf("no top-level volume %s", key)
+	}
+	ls := lines(data)
+	indent := k.Column - 1 + 2
+	if v != nil && v.Kind == yaml.MappingNode && len(v.Content) > 0 && v.Style&yaml.FlowStyle == 0 {
+		if nk, nv := get(v, "name"); nk != nil {
+			if nv.Value == name {
+				return data, nil
+			}
+			l := ls[nv.Line-1]
+			c := nv.Column - 1
+			ls[nv.Line-1] = l[:c] + Scalar(name) + l[scalarEnd(l, c):]
+			return []byte(strings.Join(ls, "")), nil
+		}
+		ls = insertLines(ls, k.Line, strings.Repeat(" ", v.Content[0].Column-1)+"name: "+Scalar(name)+"\n")
+		return []byte(strings.Join(ls, "")), nil
+	}
+	if v != nil && !(v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "")) && !(v.Kind == yaml.MappingNode && len(v.Content) == 0) {
+		return nil, fmt.Errorf("volume %s isn't a block map; set name: %s by hand", key, name)
+	}
+	l := ls[k.Line-1]
+	end := strings.Index(l, ":")
+	if q := l[k.Column-1]; q == '"' || q == '\'' {
+		end = scalarEnd(l, k.Column-1)
+		end += strings.Index(l[end:], ":")
+	}
+	comment := ""
+	if i := strings.Index(l[end:], " #"); i >= 0 {
+		comment = strings.TrimRight(l[end+i:], "\r\n")
+	}
+	ls[k.Line-1] = l[:end+1] + comment + "\n"
+	ls = insertLines(ls, k.Line, strings.Repeat(" ", indent)+"name: "+Scalar(name)+"\n")
+	return []byte(strings.Join(ls, "")), nil
+}

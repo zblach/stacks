@@ -124,3 +124,21 @@ func TestRenameLabel(t *testing.T) {
 		t.Fatalf("list: %v\n%s", err, out)
 	}
 }
+
+func TestSetVolumeName(t *testing.T) {
+	src := "services:\n  db:\n    image: x\nvolumes:\n  data: # pg\n  cache: {}\n  logs:\n    driver: local\n"
+	out, err := SetVolumeName([]byte(src), "data", "old_data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ = SetVolumeName(out, "cache", "old_cache")
+	out, _ = SetVolumeName(out, "logs", "old_logs")
+	want := "services:\n  db:\n    image: x\nvolumes:\n  data: # pg\n    name: old_data\n  cache:\n    name: old_cache\n  logs:\n    name: old_logs\n    driver: local\n"
+	if string(out) != want {
+		t.Fatalf("got\n%s", out)
+	}
+	again, _ := SetVolumeName(out, "data", "old_data")
+	if string(again) != string(out) {
+		t.Fatal("not idempotent")
+	}
+}

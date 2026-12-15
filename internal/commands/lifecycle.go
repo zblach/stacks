@@ -67,6 +67,13 @@ func newCompose(g *globals, verb string) *cobra.Command {
 					rs.add(t.Stack.Name, "failed")
 					continue
 				}
+				if verb == "up" {
+					if tk := g.preflight(cmd.Context(), t.Stack); !tk.empty() {
+						tk.report(errw, t.Stack.Name)
+						rs.add(t.Stack.Name, "failed")
+						continue
+					}
+				}
 				a := []string{verb}
 				if verb == "up" {
 					a = append(a, "-d")
