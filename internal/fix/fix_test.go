@@ -23,19 +23,19 @@ services:
   swingmusic:
     container_name: swingmusic
     image: ghcr.io/swingmx/swingmusic:v3.0.0
-    networks: [default, traefik_bwalrus]
+    networks: [default, traefik_edge]
     labels:
-      traefik.docker.network: traefik_bwalrus
+      traefik.docker.network: traefik_edge
       traefik.enable: "true"
-      traefik.http.routers.swingmx-bwalrus.entrypoints: web
-      traefik.http.routers.swingmx-bwalrus.middlewares: tinyauth-bwalrus@docker
-      traefik.http.routers.swingmx-bwalrus.rule: Host(` + "`swingmx.bwalrus.enyo.bysh.me`" + `)
-      traefik.http.routers.swingmx-bwalrus.service: swingmx-bwalrus
-      traefik.http.services.swingmx-bwalrus.loadbalancer.server.port: "1970"
+      traefik.http.routers.swingmx-edge.entrypoints: web
+      traefik.http.routers.swingmx-edge.middlewares: tinyauth-edge@docker
+      traefik.http.routers.swingmx-edge.rule: Host(` + "`swingmx.example.com`" + `)
+      traefik.http.routers.swingmx-edge.service: swingmx-edge
+      traefik.http.services.swingmx-edge.loadbalancer.server.port: "1970"
       wud.tag.include: ^v3\.\d+\.\d+$$
       wud.watch: "true"
 networks:
-  traefik_bwalrus:
+  traefik_edge:
     external: true
 `
 
@@ -75,8 +75,8 @@ func learn(t *testing.T) fix.Style {
 
 func TestLearn(t *testing.T) {
 	st := learn(t)
-	if st.Network != "traefik_bwalrus" || st.Entrypoint != "web" || st.Host != "{name}.bwalrus.enyo.bysh.me" ||
-		st.RouterName != "{name}-bwalrus" || strings.Join(st.Middlewares, ",") != "tinyauth-bwalrus@docker" ||
+	if st.Network != "traefik_edge" || st.Entrypoint != "web" || st.Host != "{name}.example.com" ||
+		st.RouterName != "{name}-edge" || strings.Join(st.Middlewares, ",") != "tinyauth-edge@docker" ||
 		st.SocketProxy == nil {
 		t.Errorf("%+v", st)
 	}
@@ -135,9 +135,9 @@ func TestApply(t *testing.T) {
 		"version dropped":        doc["version"] == nil,
 		"name":                   doc["name"] == "dash",
 		"container_name":         app["container_name"] == "dash-app",
-		"router rule":            l["traefik.http.routers.dash-app-bwalrus.rule"] == "Host(`dash-app.bwalrus.enyo.bysh.me`)",
-		"middleware":             l["traefik.http.routers.dash-app-bwalrus.middlewares"] == "tinyauth-bwalrus@docker",
-		"lb port":                l["traefik.http.services.dash-app-bwalrus.loadbalancer.server.port"] == "8080",
+		"router rule":            l["traefik.http.routers.dash-app-edge.rule"] == "Host(`dash-app.example.com`)",
+		"middleware":             l["traefik.http.routers.dash-app-edge.middlewares"] == "tinyauth-edge@docker",
+		"lb port":                l["traefik.http.services.dash-app-edge.loadbalancer.server.port"] == "8080",
 		"wud include pins major": l["wud.tag.include"] == `^2\.\d+\.\d+$$`,
 		"udp port kept":          strings.Contains(out, "51413:51413/udp") && !strings.Contains(out, `"8080:8080"`),
 		"proxy sidecar":          svcs["socket-proxy"] != nil,
@@ -148,7 +148,7 @@ func TestApply(t *testing.T) {
 		"guarded":                strings.Contains(out, "TZ=${TZ:?set TZ}"),
 		"cap_drop":               app["cap_drop"] != nil,
 		"db floating digest":     strings.Contains(out, "wud.watch.digest"),
-		"networks":               strings.Contains(out, "traefik_bwalrus:\n    external: true") && strings.Contains(out, "socket:\n    internal: true"),
+		"networks":               strings.Contains(out, "traefik_edge:\n    external: true") && strings.Contains(out, "socket:\n    internal: true"),
 	}
 	for name, ok := range checks {
 		if !ok {
@@ -217,7 +217,7 @@ func keysOf(m map[string]string) []string {
 func TestApplyDerivedLabels(t *testing.T) {
 	o := fix.Options{Stack: "swingmx", Labels: func(cur map[string]string) map[string]string {
 		if cur["traefik.enable"] == "true" {
-			return map[string]string{"dev.dozzle.url": "https://swingmx.bwalrus.enyo.bysh.me"}
+			return map[string]string{"dev.dozzle.url": "https://swingmx.example.com"}
 		}
 		return nil
 	}}
@@ -225,7 +225,7 @@ func TestApplyDerivedLabels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(r.Data), "dev.dozzle.url: https://swingmx.bwalrus.enyo.bysh.me") {
+	if !strings.Contains(string(r.Data), "dev.dozzle.url: https://swingmx.example.com") {
 		t.Fatalf("label not set:\n%s", r.Data)
 	}
 	if !strings.Contains(strings.Join(r.Notes, "\n"), "dev.dozzle.url=") {

@@ -60,13 +60,13 @@ const file = `services:
   web:
     image: x:1.0.0
     labels:
-      traefik.http.routers.web-bwalrus.middlewares: tinyauth@docker, headers@docker
-      traefik.http.routers.web-bwalrus.rule: Host(` + "`web.old.tld`" + `)
-      traefik.http.services.web-bwalrus.loadbalancer.server.port: "80"
+      traefik.http.routers.web-edge.middlewares: tinyauth@docker, headers@docker
+      traefik.http.routers.web-edge.rule: Host(` + "`web.old.tld`" + `)
+      traefik.http.services.web-edge.loadbalancer.server.port: "80"
 `
 
 func TestRenameWithCaptures(t *testing.T) {
-	a := action(t, `label.rename: {from: "traefik.http.routers.{r}-bwalrus.middlewares", to: "traefik.http.routers.{r}.middlewares"}`)
+	a := action(t, `label.rename: {from: "traefik.http.routers.{r}-edge.middlewares", to: "traefik.http.routers.{r}.middlewares"}`)
 	out, notes, err := a.Apply([]byte(file), "web", vars)
 	if err != nil || len(notes) != 1 || !strings.Contains(string(out), "traefik.http.routers.web.middlewares: tinyauth@docker, headers@docker\n") {
 		t.Fatalf("%v %v\n%s", err, notes, out)

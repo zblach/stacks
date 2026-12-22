@@ -370,10 +370,10 @@ func TestMigrateConfig(t *testing.T) {
 	cfg, _ := fakeCompose(t, root, "")
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
-	writeFile(t, filepath.Join(xdg, "stacks", "auth-middleware"), "tinyauth-bwalrus@docker\n")
+	writeFile(t, filepath.Join(xdg, "stacks", "auth-middleware"), "tinyauth-edge@docker\n")
 	t.Setenv("STACKS_WUD_URL", "https://wud.example.com")
 	r := stacks(t, cfg, "config", "migrate")
-	for _, want := range []string{"name: tinyauth-bwalrus@docker", "source: wud", "url: https://wud.example.com"} {
+	for _, want := range []string{"name: tinyauth-edge@docker", "source: wud", "url: https://wud.example.com"} {
 		if !strings.Contains(r.out, want) {
 			t.Errorf("missing %q:\n%s%s", want, r.out, r.err)
 		}

@@ -24,9 +24,9 @@ func TestHostsOf(t *testing.T) {
 
 func TestParseRef(t *testing.T) {
 	for in, want := range map[string]Ref{
-		"sso":                   {"sso", "docker"},
-		" sso@docker ":          {"sso", "docker"},
-		"tinyauth-bwalrus@file": {"tinyauth-bwalrus", "file"},
+		"sso":                {"sso", "docker"},
+		" sso@docker ":       {"sso", "docker"},
+		"tinyauth-edge@file": {"tinyauth-edge", "file"},
 	} {
 		if got := ParseRef(in); got != want {
 			t.Errorf("ParseRef(%q) = %v, want %v", in, got, want)
@@ -47,7 +47,7 @@ func TestParseTraefik(t *testing.T) {
 	st := stackWith(t, "services:\n  app:\n    labels: {}\n")
 	tr := parseTraefik(st, "app", types.Labels{
 		"traefik.enable":                                               "true",
-		"traefik.docker.network":                                       "traefik_bwalrus",
+		"traefik.docker.network":                                       "traefik_edge",
 		"traefik.http.routers.app-x.rule":                              "Host(`app.example.com`)",
 		"traefik.http.routers.app-x.entrypoints":                       "web, websecure",
 		"traefik.http.routers.app-x.middlewares":                       "secure, other@file",
@@ -60,7 +60,7 @@ func TestParseTraefik(t *testing.T) {
 		"traefik.http.middlewares.hdrs.headers.stsSeconds":             "31536000",
 		"TRAEFIK.HTTP.ROUTERS.app-x.SERVICE":                           "app-x",
 	})
-	if !tr.Enabled || tr.Network != "traefik_bwalrus" {
+	if !tr.Enabled || tr.Network != "traefik_edge" {
 		t.Fatalf("enable/network: %+v", tr)
 	}
 	if len(tr.Routers) != 1 {

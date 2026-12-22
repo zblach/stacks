@@ -60,7 +60,7 @@ type Config struct {
 	// Style overrides what stacks learns from the existing stacks when it fixes a
 	// new one up to house style. Empty fields are learned.
 	Style struct {
-		Network     string   `yaml:"network"`     // traefik network, e.g. traefik_bwalrus
+		Network     string   `yaml:"network"`     // traefik network, e.g. traefik_edge
 		Entrypoint  string   `yaml:"entrypoint"`  // e.g. web
 		Host        string   `yaml:"host"`        // router host, {name} is the stack: {name}.example.com
 		RouterName  string   `yaml:"router_name"` // {name}-edge; default learned, else {name}

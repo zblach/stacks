@@ -98,10 +98,10 @@ New workspace-scope rules, shipped as embedded rule files like the rest:
 
 | Rule | Level | Catches |
 | --- | --- | --- |
-| `traefik/middleware-undefined` | ERROR | a router references a middleware no stack defines (a typo like `tinyauth-bwalus`) |
+| `traefik/middleware-undefined` | ERROR | a router references a middleware no stack defines (a typo like `tinyauth-egde`) |
 | `traefik/host-collision` | ERROR | two routers claim the same Host() with no priority set |
 | `compose/container-name-collision` | ERROR | the same `container_name` in two stacks |
-| `traefik/router-name-collision` | ERROR | the same router name in two stacks (the reason for the `-bwalrus` suffix) |
+| `traefik/router-name-collision` | ERROR | the same router name in two stacks (the reason for the `-edge` suffix) |
 | `homepage/sitemonitor-gated` | WARN | siteMonitor points at a host behind the auth middleware (it would only ever see 401) |
 
 ## Configuration
@@ -115,12 +115,12 @@ root: ~/custom_apps
 traefik:
   require:                         # every public router must satisfy each entry
     - kind: forwardAuth            # infer: the one forwardAuth defined in the workspace
-    # - name: tinyauth-bwalrus@docker   # or pin by name
+    # - name: tinyauth-edge@docker   # or pin by name
     # - kind: headers              # e.g. security headers, on hosts where Traefik fronts TLS
 updates:
   source: wud                      # registry (default) | wud
   wud:
-    url: https://wud.bwalrus.enyo.bysh.me
+    url: https://wud.example.com
     auth_header_file: ~/.config/stacks/wud-auth   # stays a separate 0600 file
 template: ~/.config/stacks/template.yaml
 lint:
@@ -206,7 +206,7 @@ Testing:
 
 Migration, in order:
 
-1. Loader and facts, with golden tests over your real stacks (`/tmp/enyo`).
+1. Loader and facts, with golden tests over your real stacks (a local copy of the host's stacks).
 2. The lint engine plus every current rule, with parity against bats findings.
 3. New workspace rules and `x-stacks` validation.
 4. Commands: lint, status, up/down/pull, fmt, disable/enable, new/edit, then update.
@@ -217,7 +217,7 @@ For you, the break is small. `stacks` stays the command name, `x-stacks` keeps i
 ## Open questions
 
 - [ ] **CLI library:** cobra wrapped in charm's fang (styled help and errors, --version from build info, completion and man commands). That's Charm's own recommendation for Go CLIs. fang is marked experimental, so pin it, and fall back to plain cobra if it breaks.
-- [ ] **Host compose version:** decided, enyo runs Compose 2.18.1 (May 2023). Matching stacks' built-in compose parser to that release would freeze stacks on a 2023 parser, so stacks doesn't match it. stacks embeds current compose-go v2, a `compose/host-version` rule flags syntax newer than the host's Compose (`include`, `!reset`, `env_file` with `required`), and DRIFT comes from the host's own `docker compose config --hash`, never an in-process hash. Better fix: install a current Compose as a user CLI plugin via mise (no sudo), then the rule mostly goes quiet.
+- [ ] **Host compose version:** decided, the host runs Compose 2.18.1 (May 2023). Matching stacks' built-in compose parser to that release would freeze stacks on a 2023 parser, so stacks doesn't match it. stacks embeds current compose-go v2, a `compose/host-version` rule flags syntax newer than the host's Compose (`include`, `!reset`, `env_file` with `required`), and DRIFT comes from the host's own `docker compose config --hash`, never an in-process hash. Better fix: install a current Compose as a user CLI plugin via mise (no sudo), then the rule mostly goes quiet.
 - [ ] **Inferred auth middleware:** decided, then generalized: `traefik.require` is a list of `name` or `kind` entries, with chains expanded. `kind: forwardAuth` is the old `infer`, and an empty list is the old `none`.
 - [ ] **Health checks:** decided: `security/healthcheck-missing` ships in 0.2.1 as the first rule written for the new engine, outside the 0.2.0 parity gate.
 - [ ] **Repo layout:** rewrite on a `go` branch in `zblach/stacks`, or start a fresh history?
